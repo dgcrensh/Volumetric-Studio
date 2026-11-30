@@ -52,7 +52,10 @@ struct PickedPart {
   // Where the pick hit the item (model mm), when the viewport knows: a
   // sketch on a curved face sits there (decision 0043).
   std::optional<core::dvec3> point;
-  friend bool operator==(const PickedPart&, const PickedPart&) = default;
+  // The same part of the same item, wherever on it the pick hit.
+  friend bool operator==(const PickedPart& a, const PickedPart& b) {
+    return a.subject == b.subject && a.role == b.role && a.kind == b.kind && a.index == b.index;
+  }
 };
 
 // What a pick names, for each kind of field that can take it. Empty fields
