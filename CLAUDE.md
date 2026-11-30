@@ -273,6 +273,17 @@ so they are registered. A new library must also be added to
   (`OffsetCorners::Extend`) or rounded about the corner point (always
   beside a Bézier). No constraints, no link. Collapses, folds and
   self-crossings are refused (`sketch.offset.*`), never untangled.
+- **Thicken** (decision 0044): `offset_curves_linked()` is the same
+  offset held by constraints: lines Parallel, arcs concentric, points
+  square off the source held by lines Perpendicular to it (or through its
+  centre), one driving Distance with every other length Equal to it,
+  open ends closed by caps (`close_ends`). Nothing free and nothing
+  redundant once the source is held. Béziers become one Bézier on the
+  offset control polygon (`OffsetBeziers::ControlPolygon`, exact at the
+  ends; `bezier_deviation` says how far between), handles and middle leg
+  Parallel; no-length handles and trimmed ones are
+  `sketch.offset.not_linkable`. `SketchOffset::paths` maps each added
+  curve to its source.
 - **Files.** `to_json()` / `sketch_from_json()` round-trip exactly, ids
   included; an object's own id may not be null (H2, also in vs_feature and
   vs_model files). `vstudio-cli sketch-solve <file>` solves one from the
@@ -1046,6 +1057,11 @@ so they are registered. A new library must also be added to
   `SketchMode::preview_offset()` like Import SVG; OK keeps one step.
   `SketchEditor::offset()` and `offset_targets()` are the core. Tests:
   `test_sketch_editor.cpp`, `test_tool_catalog.cpp`, `test_offset_ui.cpp`.
+- **Thicken** (decision 0044): Modify's Thicken (`ThickenCurves`,
+  `sketch_thicken`) is `MainWindow::thicken_curves()`: the Offset dialog
+  with `linked` set (Thickness, Close open ends), previewing through
+  `SketchMode::preview_linked_offset()`; `SketchEditor::offset_linked()`
+  is the core.
 - **Running it**: `build/windows-msvc-app/apps/vs_app/vs_app.exe [project]
   [--select <name>] [--view iso|top|front|...] [--context <volume>]
   [--sketch <sketch>] [--edit <feature>] [--graph <volume> [--node <node>]

@@ -509,3 +509,54 @@ TEST_CASE("Offsetting is one undo step, whole chains or the selection", "[app][s
   CHECK(ed.undo());
   CHECK(ed.sketch() == before);
 }
+
+TEST_CASE("Thickening a polyline is one undo step and follows its thickness", "[app][sketch][offset]") {
+  SketchEditor ed(sketch::Sketch(Id::random(), "Wall"), kSettings);
+  ed.set_tool(SketchTool::Line);
+  ed.click({0, 0});
+  REQUIRE(ed.click({0, 30}).size() == 3);
+  REQUIRE(ed.click({20, 40}).size() == 2);
+  ed.set_tool(SketchTool::Select);
+  const auto lines = of_kind(ed.sketch(), sketch::EntityKind::Line);
+  REQUIRE(lines.size() == 2);
+  CHECK(profiles(ed.sketch()) == 0);
+
+  const auto before = ed.sketch();
+  auto r = ed.offset_linked(ed.offset_targets({lines[0]}, true), {.offset = {.distance = -2.0}});
+  REQUIRE(r);
+  CHECK(r->caps.size() == 2);
+  CHECK(ed.status() != SolveStatus::OverConstrained);
+  CHECK(ed.report().redundant.empty());
+  // One closed wall.
+  CHECK(profiles(ed.sketch()) == 1);
+
+  // The thickness dimension drives the wall.
+  CHECK(ed.set_dimension(r->thickness, 4.0).empty());
+  const auto cap = sketch::line_geometry(ed.sketch(), r->caps[0]);
+  REQUIRE(cap);
+  CHECK_THAT(core::distance(cap->start, cap->end), WithinAbs(4.0, 1e-6));
+  CHECK(profiles(ed.sketch()) == 1);
+
+  CHECK(ed.undo());  // the dimension
+  CHECK(ed.undo());  // the thickening
+  CHECK(ed.sketch() == before);
+}
+
+TEST_CASE("Thickening a Bezier holds its control polygon", "[app][sketch][offset]") {
+  sketch::Sketch start(Id::random(), "Wall");
+  const Id bz = start.add_bezier(core::dvec2{0, 0}, core::dvec2{0, 20}, core::dvec2{15, 35},
+                                 core::dvec2{35, 40});
+  SketchEditor ed(start, kSettings);
+  const auto before = ed.sketch();
+  auto r = ed.offset_linked({bz}, {.offset = {.distance = 2.0}});
+  REQUIRE(r);
+  CHECK(count(ed.sketch(), sketch::EntityKind::Bezier) == 2);
+  CHECK(r->bezier_deviation > 0.0);
+  CHECK(ed.report().redundant.empty());
+  CHECK(profiles(ed.sketch()) == 1);
+  CHECK(ed.set_dimension(r->thickness, 3.0).empty());
+  CHECK(profiles(ed.sketch()) == 1);
+  CHECK(ed.undo());
+  CHECK(ed.undo());
+  CHECK(ed.sketch() == before);
+}

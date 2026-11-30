@@ -119,6 +119,10 @@ class SketchEditor {
   // Adds the offset of `curves` as one undo step and solves. On error
   // nothing changes. An unfinished shape is dropped first.
   core::Result<sketch::SketchOffset> offset(const std::vector<Id>& curves, const sketch::OffsetOptions& options);
+  // Thicken (decision 0044): the same, held by constraints
+  // (offset_curves_linked()), open ends closed.
+  core::Result<sketch::LinkedOffset> offset_linked(const std::vector<Id>& curves,
+                                                   const sketch::LinkedOffsetOptions& options);
   // The curves among `ids`, or (`whole_chains`) every curve on their
   // chains (vs_sketch's connected_curves()), in sketch order.
   [[nodiscard]] std::vector<Id> offset_targets(const std::vector<Id>& ids, bool whole_chains) const;

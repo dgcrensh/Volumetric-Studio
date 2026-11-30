@@ -344,6 +344,10 @@ TEST_CASE("Sketch tools follow the sketch selection", "[app][tools]") {
   CHECK_FALSE(offset);
   CHECK(offset.reason == "Select the curves to offset first.");
   CHECK(shows_in(ToolId::OffsetCurves, Context::Sketch));
+  const auto thicken = availability(ToolId::ThickenCurves, doc, s);
+  CHECK_FALSE(thicken);
+  CHECK(thicken.reason == "Select the curves to thicken first.");
+  CHECK(shows_in(ToolId::ThickenCurves, Context::Sketch));
 
   // A point alone can't be offset.
   s.sketch_selection = 1;
@@ -358,6 +362,7 @@ TEST_CASE("Sketch tools follow the sketch selection", "[app][tools]") {
   CHECK(availability(ToolId::Distance, doc, s));
   CHECK(availability(ToolId::Construction, doc, s));
   CHECK(availability(ToolId::OffsetCurves, doc, s));
+  CHECK(availability(ToolId::ThickenCurves, doc, s));
   const auto tangent = availability(ToolId::Tangent, doc, s);
   CHECK_FALSE(tangent);
   CHECK(tangent.reason == "Doesn't fit the selected geometry.");

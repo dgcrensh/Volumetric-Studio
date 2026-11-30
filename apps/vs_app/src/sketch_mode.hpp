@@ -139,6 +139,9 @@ class SketchMode : public QWidget {
   // last, keep_offset() keeps it, drop_offset() takes it out.
   core::Result<sketch::SketchOffset> preview_offset(const std::vector<Id>& curves,
                                                     const sketch::OffsetOptions& options);
+  // Thicken (decision 0044) shares them.
+  core::Result<sketch::LinkedOffset> preview_linked_offset(const std::vector<Id>& curves,
+                                                           const sketch::LinkedOffsetOptions& options);
   void keep_offset();
   void drop_offset();
   [[nodiscard]] bool offset_previewing() const { return offset_previewing_; }
