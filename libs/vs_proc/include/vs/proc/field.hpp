@@ -36,6 +36,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <vector>
 
@@ -88,6 +89,14 @@ enum class LatticeCell { Cubic, Bcc, Octet };
 // Triply periodic minimal surfaces, as sheets of a thickness.
 enum class TpmsSurface { Gyroid, SchwarzP, Diamond };
 
+// Bounds on a field over a box (decision 0043): lo <= eval(p) <= hi for
+// every p in the box, up to the rounding of the arithmetic (callers that
+// decide on a bound leave a small slack). Unbounded is (-inf, inf).
+struct FieldBound {
+  double lo = -std::numeric_limits<double>::infinity();
+  double hi = std::numeric_limits<double>::infinity();
+};
+
 class FieldExpr {
  public:
   [[nodiscard]] FieldOp op() const { return op_; }
@@ -99,6 +108,13 @@ class FieldExpr {
 
   // The field's value at `p`.
   [[nodiscard]] double eval(const dvec3& p) const;
+  // Bounds on eval() over `box` (decision 0043). Combinators use interval
+  // arithmetic; fields that are distances (1-Lipschitz: the primitives,
+  // meshes, constant-thickness lattices, Voronoi walls) take their value at
+  // the box's centre, plus or minus half its diagonal; TPMS, graded
+  // lattices and instances are unbounded. Never narrower than eval() over
+  // the box, so tiles it calls one-sided really are.
+  [[nodiscard]] FieldBound bound(const dbox3& box) const;
 
   // Use the factory functions below.
   FieldExpr(FieldOp op, std::vector<double> numbers, std::vector<Field> children,

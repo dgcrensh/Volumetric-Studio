@@ -530,6 +530,119 @@ double FieldExpr::eval(const dvec3& p) const {
   return std::numeric_limits<double>::quiet_NaN();
 }
 
+// --- bounds (decision 0043) -------------------------------------------------------------
+
+namespace {
+
+// NaN anywhere (inf - inf, 0 * inf) means nothing is known.
+FieldBound checked(double lo, double hi) {
+  if (std::isnan(lo) || std::isnan(hi)) return {};
+  return {lo, hi};
+}
+
+// A distance (1-Lipschitz) over a box: its value at the centre, plus or
+// minus the half diagonal.
+FieldBound lipschitz(const FieldExpr& f, const dbox3& box) {
+  const double r = 0.5 * length(box.max - box.min);
+  const double v = f.eval(box.center());
+  return checked(v - r, v + r);
+}
+
+FieldBound smooth_min_bound(const FieldBound& a, const FieldBound& b, double radius) {
+  // smooth_min is non-decreasing in each argument (its partial derivatives
+  // are h and 1 - h, both in [0, 1]).
+  return checked(smooth_min(a.lo, b.lo, radius), smooth_min(a.hi, b.hi, radius));
+}
+
+FieldBound negated(const FieldBound& a) { return {-a.hi, -a.lo}; }
+
+FieldBound scaled(const FieldBound& a, double k) {
+  if (k >= 0.0) return checked(a.lo * k, a.hi * k);
+  return checked(a.hi * k, a.lo * k);
+}
+
+}  // namespace
+
+FieldBound FieldExpr::bound(const dbox3& box) const {
+  if (box.is_empty()) return {};
+  const auto& n = numbers_;
+  const auto child = [&](std::size_t i) { return children_[i]->bound(box); };
+  switch (op_) {
+    case FieldOp::Constant:
+      return checked(n[0], n[0]);
+    case FieldOp::Sphere:
+    case FieldOp::Box:
+    case FieldOp::Cylinder:
+    case FieldOp::Plane:
+    case FieldOp::HalfSpace:
+    case FieldOp::MeshSigned:
+    case FieldOp::MeshUnsigned:
+    case FieldOp::Voronoi:
+      return lipschitz(*this, box);
+    case FieldOp::Union: {
+      const FieldBound a = child(0), b = child(1);
+      return checked(std::min(a.lo, b.lo), std::min(a.hi, b.hi));
+    }
+    case FieldOp::Intersection: {
+      const FieldBound a = child(0), b = child(1);
+      return checked(std::max(a.lo, b.lo), std::max(a.hi, b.hi));
+    }
+    case FieldOp::Difference: {
+      const FieldBound a = child(0), b = negated(child(1));
+      return checked(std::max(a.lo, b.lo), std::max(a.hi, b.hi));
+    }
+    case FieldOp::SmoothUnion:
+      return smooth_min_bound(child(0), child(1), n[0]);
+    case FieldOp::SmoothIntersection:
+      return negated(smooth_min_bound(negated(child(0)), negated(child(1)), n[0]));
+    case FieldOp::SmoothDifference:
+      return negated(smooth_min_bound(negated(child(0)), child(1), n[0]));
+    case FieldOp::Offset: {
+      const FieldBound a = child(0);
+      return checked(a.lo - n[0], a.hi - n[0]);
+    }
+    case FieldOp::Shell: {
+      const FieldBound a = child(0);
+      return checked(std::max(a.lo, -a.hi - n[0]), std::max(a.hi, -a.lo - n[0]));
+    }
+    case FieldOp::Negate:
+      return negated(child(0));
+    case FieldOp::Abs: {
+      const FieldBound a = child(0);
+      if (a.lo >= 0.0) return a;
+      if (a.hi <= 0.0) return negated(a);
+      return checked(0.0, std::max(-a.lo, a.hi));
+    }
+    case FieldOp::Add: {
+      const FieldBound a = child(0), b = child(1);
+      return checked(a.lo + b.lo, a.hi + b.hi);
+    }
+    case FieldOp::Multiply: {
+      const FieldBound a = child(0), b = child(1);
+      const double p[4] = {a.lo * b.lo, a.lo * b.hi, a.hi * b.lo, a.hi * b.hi};
+      for (const double x : p) {
+        if (std::isnan(x)) return {};
+      }
+      return {std::min({p[0], p[1], p[2], p[3]}), std::max({p[0], p[1], p[2], p[3]})};
+    }
+    case FieldOp::Scale:
+      return scaled(child(0), n[0]);
+    case FieldOp::Clamp: {
+      const FieldBound a = child(0);
+      return checked(std::clamp(a.lo, n[0], n[1]), std::clamp(a.hi, n[0], n[1]));
+    }
+    case FieldOp::Lattice:
+      // A strut lattice of constant thickness is a distance (see
+      // lattice_field()); a graded one only approximates one.
+      if (children_.empty()) return lipschitz(*this, box);
+      return {};
+    case FieldOp::Tpms:
+    case FieldOp::Instances:
+      return {};
+  }
+  return {};
+}
+
 Field constant_field(double value) { return make(FieldOp::Constant, {value}); }
 
 Field sphere_field(const dvec3& c, double radius) {
