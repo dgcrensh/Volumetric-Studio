@@ -81,7 +81,12 @@ QString describe_offset(const sketch::LinkedOffset& added, std::size_t sources) 
          OffsetDialog::tr("%n curve(s)", nullptr, static_cast<int>(added.offset.curves.size() + added.caps.size())) +
          QStringLiteral(", ") +
          OffsetDialog::tr("%n constraint(s) added", nullptr, static_cast<int>(added.constraints.size())) +
-         OffsetDialog::tr("; one thickness dimension drives the wall.");
+         OffsetDialog::tr("; one thickness dimension drives the wall.") +
+         (added.bezier_deviation > 0.0
+              ? QStringLiteral(" ") + OffsetDialog::tr("Béziers follow their control points: up to %1 mm "
+                                                       "from a true offset.")
+                                          .arg(added.bezier_deviation, 0, 'f', 3)
+              : QString());
 }
 
 }  // namespace vs::app

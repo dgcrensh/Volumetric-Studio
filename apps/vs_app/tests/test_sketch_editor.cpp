@@ -541,3 +541,22 @@ TEST_CASE("Thickening a polyline is one undo step and follows its thickness", "[
   CHECK(ed.undo());  // the thickening
   CHECK(ed.sketch() == before);
 }
+
+TEST_CASE("Thickening a Bezier holds its control polygon", "[app][sketch][offset]") {
+  sketch::Sketch start(Id::random(), "Wall");
+  const Id bz = start.add_bezier(core::dvec2{0, 0}, core::dvec2{0, 20}, core::dvec2{15, 35},
+                                 core::dvec2{35, 40});
+  SketchEditor ed(start, kSettings);
+  const auto before = ed.sketch();
+  auto r = ed.offset_linked({bz}, {.offset = {.distance = 2.0}});
+  REQUIRE(r);
+  CHECK(count(ed.sketch(), sketch::EntityKind::Bezier) == 2);
+  CHECK(r->bezier_deviation > 0.0);
+  CHECK(ed.report().redundant.empty());
+  CHECK(profiles(ed.sketch()) == 1);
+  CHECK(ed.set_dimension(r->thickness, 3.0).empty());
+  CHECK(profiles(ed.sketch()) == 1);
+  CHECK(ed.undo());
+  CHECK(ed.undo());
+  CHECK(ed.sketch() == before);
+}

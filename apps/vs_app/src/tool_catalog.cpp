@@ -74,7 +74,7 @@ constexpr std::array kTools = {
          "Offset the selected curves, or their whole chains, inward or outward by a distance", "", Icon::Offset},
     Tool{T::ThickenCurves, "sketch_thicken", "Thicken",
          "Thicken the selected curves into a wall: a linked offset, held parallel by constraints and driven "
-         "by one thickness dimension, with its open ends closed",
+         "by one thickness dimension, with its open ends closed (Béziers follow their control points)",
          "", Icon::Thicken},
     // Sketch: constrain
     Tool{T::Coincident, "coincident", "Coincident", "Join two points", "", Icon::Coincident},

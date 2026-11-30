@@ -57,16 +57,46 @@ what a plain offset of the changed source gives.
 geometry, so the curve and its offset make one closed profile. Without it
 they are construction like the other holding lines.
 
-**Béziers are refused** (`sketch.offset.not_linkable`, naming the curve):
-their offset is a fit, which no constraint can hold. The message points to
-the plain Offset. Everything Offset refuses, Thicken refuses too.
+**Béziers follow their control polygon.** A Bézier's true offset isn't a
+Bézier, and Offset fits it with several (0041), which no constraint can
+hold. Dallas asked for the control points to be held instead, so Thicken
+offsets a Bézier as one Bézier on the source's control polygon moved
+sideways (`OffsetBeziers::ControlPolygon`, also available to
+`offset_curves()`): its ends square off the source's ends along the
+handles (so pinned like any other end, through a construction line along
+the handle), each inner point where its handle's offset meets the middle
+leg's offset (Tiller and Hanson's construction). Constraints: each handle
+of the offset Parallel to the source's, the middle legs Parallel, and the
+middle leg at the distance through a construction foot; construction lines
+lie along the legs of both polygons. Where the polygon turns by less than
+10 degrees at an inner point, the meeting would be ill-conditioned (and
+undefined when straight), so that inner point instead moves square off the
+source's along its handle, at the distance, and the middle leg only stays
+Parallel. The counts still leave no freedom and nothing repeated.
+
+The result is exact at the ends, in position and direction, and
+approximate between them: about 0.01 to 0.2 mm on gentle curves at 1.5 mm,
+more on tightly bent ones. `LinkedOffset::bezier_deviation` measures it and
+the dialog says it. A Bézier with a handle of no length (no direction to
+hold), or whose offset an inside corner trims (its ends no longer square
+off the source), is refused (`sketch.offset.not_linkable`, naming it).
+Everything Offset refuses, Thicken refuses too.
+
+**Large jumps.** A point held square off its source at a distance has a
+mirror image on the other side; moving the source further than the
+thickness in one solve can land on it, as in any constrained sketch. Undo
+puts it back.
 
 ## Tests
 
 `libs/vs_sketch/tests/test_linked_offset.cpp` (a line, an L both ways with
 both corners, a line and a tangent arc, an S of two arcs, a U whose middle
 line has two sharp corners, an arc between sharp corners, a rectangle, a
-slot and a circle with no caps, construction ends and an expression, the
-refusals, a dome section); `apps/vs_app/tests/test_sketch_editor.cpp` (one
+slot and a circle with no caps, construction ends and an expression,
+Béziers whose inner points meet or move each way, a line into a Bézier, a
+closed loop of Béziers, the refusals, a dome section; every case held with
+the source fixed shows no freedom and nothing redundant, and changing the
+thickness or moving the source matches a plain offset of the result); `apps/vs_app/tests/test_sketch_editor.cpp` (one
 undo step, the dimension drives the wall), `test_tool_catalog.cpp`
-(availability) and `test_offset_ui.cpp` (the Thicken dialog).
+(availability) and `test_offset_ui.cpp` (the Thicken dialog). Thicken of a
+Bézier in the editor is tested too.

@@ -51,11 +51,19 @@ namespace vs::sketch {
 
 enum class OffsetCorners { Extend, Round };
 
+// How a Bézier's offset is made: `Fit`, Béziers within the minimum feature
+// size of the true offset (as many as that takes); `ControlPolygon`, one
+// Bézier whose control polygon is the source's moved sideways (exact at the
+// ends, in position and direction, and approximate between them: the
+// linked offset's choice, decision 0044).
+enum class OffsetBeziers { Fit, ControlPolygon };
+
 struct OffsetOptions {
   // How far, in mm. Positive: outward for a closed chain, to the left for
   // an open one. Negative: inward, or to the right.
   double distance = 1.0;
   OffsetCorners corners = OffsetCorners::Extend;
+  OffsetBeziers beziers = OffsetBeziers::Fit;
 };
 
 // One chain of curves in travel order.
@@ -135,8 +143,15 @@ Result<SketchOffset> offset_curves(Sketch& sketch, std::span<const Id> curves,
 // chosen so that, with the source held, the offset has no freedom left and
 // no constraint repeats another.
 //
-// Béziers are refused (`sketch.offset.not_linkable`, naming the curve): the
-// offset of a Bézier is a fit, which no constraint can hold. Everything
+// A Bézier's offset is one Bézier on its control polygon
+// (`OffsetBeziers::ControlPolygon`): its ends pinned like any other, each
+// handle Parallel to the source's (or its inner point held square off the
+// source's, when the polygon barely turns there), and the middle leg
+// Parallel to the source's, at the distance, through construction lines
+// along the legs. It is exact at the ends and approximate between them;
+// `bezier_deviation` says by how much. A Bézier with a handle of no length,
+// or whose offset is trimmed at an inside corner, is refused
+// (`sketch.offset.not_linkable`, naming the curve). Everything
 // offset_curves() refuses is refused too. On error the sketch is unchanged.
 
 struct LinkedOffsetOptions {
@@ -157,6 +172,9 @@ struct LinkedOffset {
   std::vector<Id> constraints;
   // The driving dimension: a Distance (length) on a cap or construction line.
   Id thickness;
+  // How far the Béziers' offsets stray from a true offset (their control
+  // polygons are held, not their curves), mm; 0 without Béziers.
+  double bezier_deviation = 0.0;
 };
 
 Result<LinkedOffset> offset_curves_linked(Sketch& sketch, std::span<const Id> curves,

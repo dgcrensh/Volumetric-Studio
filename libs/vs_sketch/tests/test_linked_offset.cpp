@@ -35,6 +35,8 @@ std::vector<dvec2> shape_of(const Sketch& s, const std::vector<Id>& curves) {
       pts.push_back(a->start());
       pts.push_back(a->end());
       pts.push_back(a->center);
+    } else if (auto b = bezier_geometry(s, id)) {
+      for (const auto& p : b->p) pts.push_back(p);
     } else if (auto c = circle_geometry(s, id)) {
       pts.push_back(c->center);
       pts.push_back({c->radius, 0.0});
@@ -71,6 +73,10 @@ Sketch held(Sketch s, const std::vector<Id>& source) {
     const Entity& e = *s.find_entity(id);
     if (const auto* l = e.as<Line>()) {
       for (const Id& p : {l->start, l->end}) {
+        if (!is_fixed(p)) fix(p);
+      }
+    } else if (const auto* b = e.as<Bezier>()) {
+      for (const Id& p : {b->start, b->control1, b->control2, b->end}) {
         if (!is_fixed(p)) fix(p);
       }
     } else if (e.as<Circle>()) {
@@ -383,10 +389,97 @@ TEST_CASE("Linked offsets: open ends as construction, and an expression", "[offs
   check_held(t, src, *r);
 }
 
-TEST_CASE("Linked offsets refuse Beziers and what a plain offset refuses", "[offset][linked]") {
+TEST_CASE("Thickening Beziers holds their control polygons", "[offset][linked]") {
+  constexpr OffsetBeziers kPoly = OffsetBeziers::ControlPolygon;
+  SECTION("a gentle curve, all three ways the inner points can go") {
+    struct Case {
+      const char* name;
+      dvec2 p[4];
+    };
+    const Case cases[] = {
+        // The polygon turns at both inner points: they meet the middle leg.
+        {"both meet", {{0, 0}, {0, 20}, {15, 35}, {35, 40}}},
+        // Straight on at the start: the first inner point moves with its handle.
+        {"start moves", {{0, 0}, {0, 15}, {0, 30}, {20, 40}}},
+        // Straight on at the end.
+        {"end moves", {{0, 0}, {10, 20}, {25, 40}, {40, 60}}},
+        // Straight on at both.
+        {"both move", {{0, 0}, {0, 10}, {0, 20}, {0, 30}}},
+    };
+    for (const auto& c : cases) {
+      for (const double d : {1.5, -1.5}) {
+        INFO(c.name << ", distance " << d);
+        Sketch s;
+        const Id p0 = s.add_point(c.p[0]), p1 = s.add_point(c.p[1]), p2 = s.add_point(c.p[2]),
+                 p3 = s.add_point(c.p[3]);
+        const std::vector<Id> src{s.add_bezier(p0, p1, p2, p3)};
+        Sketch t = s;
+        const LinkedOffsetOptions opts{.offset = {.distance = d, .beziers = kPoly}};
+        auto r = offset_curves_linked(t, src, opts, kSettings);
+        REQUIRE(r.ok());
+        REQUIRE(r->offset.curves.size() == 1);  // one Bezier, not a fit
+        CHECK(r->caps.size() == 2);
+        CHECK(r->bezier_deviation < 0.2);
+        auto profiles = extract_profiles(t, kSettings);
+        REQUIRE(profiles.ok());
+        CHECK(profiles->size() == 1);
+        check_held(t, src, *r);
+        check_thickness(t, src, *r, opts.offset, 1.0);
+        check_follows(t, src, *r, opts.offset, p2, {0.3, -0.2});
+        check_follows(t, src, *r, opts.offset, p3, {0.5, 0.4});
+      }
+    }
+  }
+  SECTION("a line running smoothly into a Bezier, and a sharp corner rounded") {
+    Sketch s;
+    const Id a = s.add_point({20, 0}), b = s.add_point({20, 20});
+    const Id c1 = s.add_point({20, 30}), c2 = s.add_point({25, 40}), e = s.add_point({40, 45});
+    const Id f = s.add_point({60, 30});
+    const std::vector<Id> src{s.add_line(a, b), s.add_bezier(b, c1, c2, e), s.add_line(e, f)};
+    for (const double d : {2.0, -2.0}) {
+      INFO("distance " << d);
+      Sketch t = s;
+      const LinkedOffsetOptions opts{.offset = {.distance = d, .beziers = kPoly}};
+      auto r = offset_curves_linked(t, src, opts, kSettings);
+      if (!r.ok()) {
+        // Insetting into the sharp corner trims the Bezier's offset.
+        CHECK(r.error().code == "sketch.offset.not_linkable");
+        CHECK(d < 0);
+        continue;
+      }
+      check_held(t, src, *r);
+      check_thickness(t, src, *r, opts.offset, 1.0);
+      check_follows(t, src, *r, opts.offset, c2, {0.4, 0.3});
+    }
+  }
+  SECTION("a closed loop of Beziers") {
+    // A rounded diamond: four Beziers meeting smoothly.
+    Sketch s;
+    const Id e0 = s.add_point({20, 0}), e1 = s.add_point({0, 20}), e2 = s.add_point({-20, 0}),
+             e3 = s.add_point({0, -20});
+    const std::vector<Id> src{
+        s.add_bezier(e0, s.add_point({20, 11}), s.add_point({11, 20}), e1),
+        s.add_bezier(e1, s.add_point({-11, 20}), s.add_point({-20, 11}), e2),
+        s.add_bezier(e2, s.add_point({-20, -11}), s.add_point({-11, -20}), e3),
+        s.add_bezier(e3, s.add_point({11, -20}), s.add_point({20, -11}), e0)};
+    for (const double d : {2.0, -2.0}) {
+      Sketch t = s;
+      const LinkedOffsetOptions opts{.offset = {.distance = d, .beziers = kPoly}};
+      auto r = offset_curves_linked(t, src, opts, kSettings);
+      REQUIRE(r.ok());
+      CHECK(r->caps.empty());
+      CHECK(r->offset.curves.size() == 4);
+      check_held(t, src, *r);
+      check_thickness(t, src, *r, opts.offset, 1.0);
+    }
+  }
+}
+
+TEST_CASE("Linked offsets refuse handles of no length and what a plain offset refuses",
+          "[offset][linked]") {
   Sketch s;
   const Id line = s.add_line(dvec2{0, 0}, dvec2{10, 0});
-  const Id bz = s.add_bezier(dvec2{10, 0}, dvec2{15, 0}, dvec2{20, 5}, dvec2{20, 10});
+  const Id bz = s.add_bezier(dvec2{10, 0}, dvec2{10, 0}, dvec2{20, 5}, dvec2{20, 10});
   const Sketch before = s;
   const std::vector<Id> both{line, bz};
   auto r = offset_curves_linked(s, both, {.offset = {.distance = 1.0}}, kSettings);

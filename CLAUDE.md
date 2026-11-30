@@ -278,8 +278,11 @@ so they are registered. A new library must also be added to
   square off the source held by lines Perpendicular to it (or through its
   centre), one driving Distance with every other length Equal to it,
   open ends closed by caps (`close_ends`). Nothing free and nothing
-  redundant once the source is held; Béziers refused
-  (`sketch.offset.not_linkable`). `SketchOffset::paths` maps each added
+  redundant once the source is held. Béziers become one Bézier on the
+  offset control polygon (`OffsetBeziers::ControlPolygon`, exact at the
+  ends; `bezier_deviation` says how far between), handles and middle leg
+  Parallel; no-length handles and trimmed ones are
+  `sketch.offset.not_linkable`. `SketchOffset::paths` maps each added
   curve to its source.
 - **Files.** `to_json()` / `sketch_from_json()` round-trip exactly, ids
   included; an object's own id may not be null (H2, also in vs_feature and

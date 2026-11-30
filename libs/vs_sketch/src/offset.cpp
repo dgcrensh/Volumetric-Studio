@@ -1,5 +1,7 @@
 #include "vs/sketch/offset.hpp"
 
+#include "bezier_polygon.hpp"
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -597,6 +599,14 @@ class ChainOffsetter {
         break;
       }
       case Piece::Kind::Bezier: {
+        if (options_.beziers == OffsetBeziers::ControlPolygon) {
+          const auto poly = detail::polygon_offset(s.bz, dl_, minf);
+          if (!poly) return collapsed(s.source);
+          Piece p = s;
+          p.bz = *poly;
+          out.push_back(p);
+          break;
+        }
         const BezierOffset off(s.bz, dl_, minf);
         std::vector<BezierGeometry> fits;
         if (off.folds() || !off.fit(fits)) return collapsed(s.source);
@@ -929,5 +939,61 @@ Result<SketchOffset> offset_curves(Sketch& sketch, std::span<const Id> curves,
   sketch = std::move(out);
   return result;
 }
+
+// --- control polygon offsets (decision 0044) ----------------------------
+
+namespace detail {
+
+namespace {
+
+// Where the line through a along u meets the line through b along v.
+dvec2 meet(const dvec2& a, const dvec2& u, const dvec2& b, const dvec2& v) {
+  const double t = core::cross(b - a, v) / core::cross(u, v);
+  return a + u * t;
+}
+
+}  // namespace
+
+std::optional<PolygonModes> polygon_modes(const BezierGeometry& b, double min_feature) {
+  const dvec2 u0 = b.p[1] - b.p[0], u1 = b.p[2] - b.p[1], u2 = b.p[3] - b.p[2];
+  if (core::length(u0) < min_feature || core::length(u2) < min_feature) return std::nullopt;
+  PolygonModes m;
+  if (core::length(u1) >= min_feature) {
+    const dvec2 n0 = core::normalize(u0), n1 = core::normalize(u1), n2 = core::normalize(u2);
+    m.start_meets = std::abs(core::cross(n0, n1)) >= kPolygonMinTurn;
+    m.end_meets = std::abs(core::cross(n1, n2)) >= kPolygonMinTurn;
+  }
+  return m;
+}
+
+std::optional<BezierGeometry> polygon_offset(const BezierGeometry& b, double left,
+                                             double min_feature) {
+  const auto modes = polygon_modes(b, min_feature);
+  if (!modes) return std::nullopt;
+  const dvec2 u0 = b.p[1] - b.p[0], u1 = b.p[2] - b.p[1], u2 = b.p[3] - b.p[2];
+  const auto side = [&](const dvec2& u) { return perp(core::normalize(u)) * left; };
+  BezierGeometry q;
+  q.p[0] = b.p[0] + side(u0);
+  q.p[3] = b.p[3] + side(u2);
+  q.p[1] = b.p[1] + side(u0);
+  q.p[2] = b.p[2] + side(u2);
+  if (modes->start_meets && modes->end_meets) {
+    const dvec2 m = b.p[1] + side(u1);
+    q.p[1] = meet(q.p[0], u0, m, u1);
+    q.p[2] = meet(q.p[3], u2, m, u1);
+  } else if (modes->start_meets) {
+    q.p[1] = meet(q.p[0], u0, q.p[2], u1);
+  } else if (modes->end_meets) {
+    q.p[2] = meet(q.p[3], u2, q.p[1], u1);
+  }
+  // A handle turned round, or shrunk to nothing: the offset folds.
+  if (core::dot(q.p[1] - q.p[0], u0) < min_feature * core::length(u0) ||
+      core::dot(q.p[3] - q.p[2], u2) < min_feature * core::length(u2)) {
+    return std::nullopt;
+  }
+  return q;
+}
+
+}  // namespace detail
 
 }  // namespace vs::sketch
