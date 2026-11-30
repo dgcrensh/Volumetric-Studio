@@ -12,8 +12,9 @@
 //
 //   Sketch       a vs_sketch Sketch placed on a plane (a principal plane, a
 //                datum plane, another sketch's plane or a planar face of the
-//                body). Dimensions with an expression take their value from
-//                the variables before the sketch is solved.
+//                body), or on the plane touching a curved face at a spot.
+//                Dimensions with an expression take their value from the
+//                variables before the sketch is solved.
 //   DatumPlane   offset from a plane; through three points; or through an
 //                axis at an angle to a plane.
 //   DatumAxis    through two points; where two planes meet; or along an
@@ -106,10 +107,27 @@ using PointRef = std::variant<FeatureRef, SketchEntityRef>;
 
 // --- features ---------------------------------------------------------------
 
+// Where on a curved face a sketch's tangent plane touches it: `u` and `v`
+// each from 0 to 1 across the face as the feature made it. On a revolve's
+// side, u goes round the axis from the start of the turn (0 is the profile
+// itself) and v along the profile curve.
+struct FaceSpot {
+  Param u = Param::of(0.5);
+  Param v = Param::of(0.5);
+  friend bool operator==(const FaceSpot&, const FaceSpot&) = default;
+};
+
 struct SketchFeature {
+  SketchFeature() = default;
+  explicit SketchFeature(sketch::Sketch s, PlaneRef p = PrincipalPlane::XY, FaceSpot at = {})
+      : sketch(std::move(s)), plane(std::move(p)), spot(std::move(at)) {}
+
   sketch::Sketch sketch;
   // Where the sketch lies. Its SketchPlane is set from this on every rebuild.
   PlaneRef plane = PrincipalPlane::XY;
+  // Used only when `plane` names a curved face: where its tangent plane
+  // touches the face. Written to files only when not the default.
+  FaceSpot spot;
   friend bool operator==(const SketchFeature&, const SketchFeature&) = default;
 };
 

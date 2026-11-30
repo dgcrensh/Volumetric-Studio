@@ -113,6 +113,27 @@ std::optional<std::vector<dvec3>> surface_normals_at(const Face& face,
                                                      std::span<const dvec3> points,
                                                      double tolerance);
 
+// A place on a face's surface, for sketching on a curved face: the point,
+// the normal (facing the way the face does) and the unit directions in
+// which the surface's two parameters grow there (zero where one doesn't
+// move the point, as at a sphere's pole).
+struct SurfaceFrame {
+  dvec3 point{};
+  dvec3 normal{};
+  dvec3 u_direction{};
+  dvec3 v_direction{};
+};
+// The frame at (u, v), each from 0 to 1 across the face's own parameter
+// range (its UV bounds; clamped). On a face a revolve made, u goes round
+// the axis and v along the profile curve. nullopt for an empty face, a
+// value that isn't finite, or a point where the normal is undefined.
+std::optional<SurfaceFrame> face_frame_at(const Face& face, double u, double v);
+// The inverse: the (u, v) of face_frame_at() whose point is nearest
+// `point`, when `point` lies within `tolerance` of the face's surface
+// inside its parameter range (a picked point on the face, say).
+std::optional<std::pair<double, double>> face_spot_at(const Face& face, const dvec3& point,
+                                                      double tolerance);
+
 // A cylindrical face's surface: its axis (unit direction, origin on the
 // axis), radius, and which way the face faces.
 struct Cylinder {

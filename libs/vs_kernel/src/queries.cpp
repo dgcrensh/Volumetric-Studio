@@ -306,6 +306,54 @@ std::optional<std::vector<dvec3>> surface_normals_at(const Face& face,
   }
 }
 
+std::optional<SurfaceFrame> face_frame_at(const Face& face, double u, double v) {
+  if (face.is_empty() || !std::isfinite(u) || !std::isfinite(v)) return std::nullopt;
+  try {
+    const TopoDS_Face& f = TopoDS::Face(topo(face));
+    const occ::handle<Geom_Surface> surface = BRep_Tool::Surface(f);
+    if (surface.IsNull()) return std::nullopt;
+    double u1 = 0, u2 = 0, v1 = 0, v2 = 0;
+    BRepTools::UVBounds(f, u1, u2, v1, v2);
+    const double pu = u1 + (u2 - u1) * std::clamp(u, 0.0, 1.0);
+    const double pv = v1 + (v2 - v1) * std::clamp(v, 0.0, 1.0);
+    gp_Pnt at;
+    gp_Vec du, dv;
+    surface->D1(pu, pv, at, du, dv);
+    const gp_Vec n = du.Crossed(dv);
+    if (n.Magnitude() <= 1e-12) return std::nullopt;
+    SurfaceFrame out;
+    out.point = from_occ(at);
+    out.normal = core::normalize(from_occ(n));
+    if (f.Orientation() == TopAbs_REVERSED) out.normal = -out.normal;
+    if (du.Magnitude() > 1e-12) out.u_direction = core::normalize(from_occ(du));
+    if (dv.Magnitude() > 1e-12) out.v_direction = core::normalize(from_occ(dv));
+    return out;
+  } catch (...) {
+    return std::nullopt;
+  }
+}
+
+std::optional<std::pair<double, double>> face_spot_at(const Face& face, const dvec3& point,
+                                                      double tolerance) {
+  if (face.is_empty()) return std::nullopt;
+  try {
+    const TopoDS_Face& f = TopoDS::Face(topo(face));
+    const occ::handle<Geom_Surface> surface = BRep_Tool::Surface(f);
+    if (surface.IsNull()) return std::nullopt;
+    double u1 = 0, u2 = 0, v1 = 0, v2 = 0;
+    BRepTools::UVBounds(f, u1, u2, v1, v2);
+    if (!(u2 > u1) || !(v2 > v1)) return std::nullopt;
+    GeomAPI_ProjectPointOnSurf projection(detail::to_occ(point), surface, u1, u2, v1, v2);
+    if (projection.NbPoints() == 0 || projection.LowerDistance() > tolerance) return std::nullopt;
+    double u = 0, v = 0;
+    projection.LowerDistanceParameters(u, v);
+    return std::pair{std::clamp((u - u1) / (u2 - u1), 0.0, 1.0),
+                     std::clamp((v - v1) / (v2 - v1), 0.0, 1.0)};
+  } catch (...) {
+    return std::nullopt;
+  }
+}
+
 std::optional<Cylinder> face_cylinder(const Face& face) {
   if (face.is_empty()) return std::nullopt;
   try {

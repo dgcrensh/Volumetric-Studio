@@ -193,9 +193,38 @@ void FeatureDialog::build() {
   };
 
   switch (original_.kind()) {
-    case FeatureKind::Sketch:
-      w.plane = RefPicker<PlaneRef>(plane_combo(tr("Plane"), &w.plane), choices_.planes);
+    case FeatureKind::Sketch: {
+      // A plane, or a curved face with the spot where the sketch touches it
+      // (decision 0043): picking a curved face fills the spot in too.
+      auto* box = new QComboBox;
+      watch(box);
+      f->addRow(tr("Plane"), with_pick(box, pick_button(PickKind::Plane, tr("Plane"), false,
+                                                         [this](const PickResolution& r) {
+                                                           auto& ww = *w_;
+                                                           if (r.plane) {
+                                                             ww.plane.set(*r.plane);
+                                                             return true;
+                                                           }
+                                                           if (!r.tangent) return false;
+                                                           ww.plane.set(*r.tangent);
+                                                           if (r.spot) {
+                                                             ww.p1->set_param(r.spot->u);
+                                                             ww.p2->set_param(r.spot->v);
+                                                           }
+                                                           update_spot();
+                                                           return true;
+                                                         })));
+      w.plane = RefPicker<PlaneRef>(box, choices_.sketch_planes());
+      w.p1 = param(tr("Spot around (u)"), ParamUnit::Fraction);
+      w.p2 = param(tr("Spot along (v)"), ParamUnit::Fraction);
+      const QString tip = tr("Where the sketch touches a curved face, each from 0 to 1 across it. On a "
+                             "revolve's side, u goes round the axis (0 is the profile) and v along the "
+                             "profile. Pick the face to place it where you click.");
+      w.p1->setToolTip(tip);
+      w.p2->setToolTip(tip);
+      connect(box, &QComboBox::currentIndexChanged, this, [this] { update_spot(); });
       break;
+    }
     case FeatureKind::DatumPlane: {
       datum_pages();
       auto* a = page(tr("Offset from a plane"));
@@ -376,6 +405,9 @@ void FeatureDialog::set_feature(const Feature& feat) {
         using T = std::decay_t<decltype(d)>;
         if constexpr (std::is_same_v<T, SketchFeature>) {
           w.plane.set(d.plane, !is_new_);
+          w.p1->set_param(d.spot.u);
+          w.p2->set_param(d.spot.v);
+          update_spot();
         } else if constexpr (std::is_same_v<T, DatumPlaneFeature>) {
           w.kind_of_definition->setCurrentIndex(static_cast<int>(d.definition.index()));
           if (const auto* o = std::get_if<PlaneOffset>(&d.definition)) {
@@ -492,6 +524,8 @@ Feature FeatureDialog::feature() const {
         using T = std::decay_t<decltype(d)>;
         if constexpr (std::is_same_v<T, SketchFeature>) {
           if (const auto r = w.plane.get()) d.plane = *r;
+          if (const auto u = w.p1->param()) d.spot.u = *u;
+          if (const auto v = w.p2->param()) d.spot.v = *v;
         } else if constexpr (std::is_same_v<T, DatumPlaneFeature>) {
           switch (w.kind_of_definition->currentIndex()) {
             case 0: d.definition = PlaneOffset{w.plane.get().value_or(PrincipalPlane::XY), p(w.p1)}; break;
@@ -574,6 +608,15 @@ Feature FeatureDialog::feature() const {
       },
       out.definition);
   return out;
+}
+
+void FeatureDialog::update_spot() {
+  auto& w = *w_;
+  if (w.p1 == nullptr || w.p2 == nullptr) return;
+  const auto plane = w.plane.get();
+  const bool curved = plane.has_value() && choices_.is_tangent(*plane);
+  w.p1->setEnabled(curved);
+  w.p2->setEnabled(curved);
 }
 
 // --- pick in view (M16) --------------------------------------------------------------------

@@ -66,6 +66,11 @@
 //   Extrude (cut)  "end"           the floor of a blind or up-to-plane cut
 //                  "side:<id>"     the wall made by sketch curve <id>
 //   Revolve        "start", "end"  the flat ends of a partial revolve
+//                  "side:<id>"     the face made by sketch curve <id> turning about
+//                                  the axis: a plane (a line across the axis), a
+//                                  cylinder (a line along it), or found by sampled
+//                                  points (a cone, sphere, torus or any other
+//                                  surface of revolution)
 //   Sweep          "start", "end"  the caps of an open path ("end" only when the
 //                                  path starts on the profile's plane)
 //   Loft           "start", "end"  the first and last sections
@@ -83,8 +88,12 @@
 // facing the same way. So references follow parameter changes, and survive
 // later features that split or trim the face, but break when the face is
 // cut away entirely or its sketch curve is deleted. The spec accepts this
-// fragility inside a volume. A sketch or datum needs a planar face; naming a
-// cylindrical one is "feature.reference.wrong_kind".
+// fragility inside a volume. A datum needs a planar face; naming a curved
+// one is "feature.reference.wrong_kind". A sketch may sit on a curved face:
+// it lies on the face's tangent plane at its `spot` (SketchFeature), with
+// its x axis along the face's u direction (round the axis, on a revolve's
+// side) and its normal out of the material. A curved face with no
+// FaceSource is "feature.reference.wrong_kind".
 //
 // An EdgeRef resolves to the edges the body's faces for `face` share with
 // its faces for `other`, or to every edge of the faces for `face`. Edges
@@ -125,6 +134,16 @@ struct SurfacePoint {
   dvec3 normal;
 };
 
+// The face a feature made, as it made it, behind a curved NamedFace: a
+// sketch on the face lies on its tangent plane at a spot given in the
+// face's own (u, v) (kernel::face_frame_at()). `reversed` when the face's
+// normal faces the other way from the name's (a cut's tool faces into the
+// material). Empty for faces nothing can sketch on.
+struct FaceSource {
+  kernel::Face face;
+  bool reversed = false;
+};
+
 struct NamedFace {
   std::string name;
   // For a planar face: a point on the face's plane and its outward normal.
@@ -136,6 +155,8 @@ struct NamedFace {
   // there. `plane` is then meaningless. A body face is on it when its
   // surface passes through every point, facing the same way at each.
   std::vector<SurfacePoint> samples;
+  // For a curved face: the face as the feature made it (see FaceSource).
+  FaceSource source;
 
   // On a cylinder or another curved surface: not a plane.
   [[nodiscard]] bool curved() const { return cylinder.has_value() || !samples.empty(); }

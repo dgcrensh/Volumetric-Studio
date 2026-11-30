@@ -26,7 +26,8 @@ QString param_text(const feature::Param& param, ParamUnit unit) {
   if (!param.expression.empty()) return qstr(param.expression);
   switch (unit) {
     case ParamUnit::Angle: return QString::number(param.value * 180.0 / std::numbers::pi, 'g', 10) + " deg";
-    case ParamUnit::Count: return QString::number(param.value, 'g', 10);
+    case ParamUnit::Count:
+    case ParamUnit::Fraction: return QString::number(param.value, 'g', 10);
     case ParamUnit::Length: return QString::number(param.value, 'g', 12);
   }
   return {};
@@ -57,6 +58,7 @@ ParamEdit::ParamEdit(ParamUnit unit, QWidget* parent) : QLineEdit(parent), unit_
     case ParamUnit::Length: setPlaceholderText(tr("mm, or an expression")); break;
     case ParamUnit::Angle: setPlaceholderText(tr("degrees, or an expression")); break;
     case ParamUnit::Count: setPlaceholderText(tr("a whole number, or an expression")); break;
+    case ParamUnit::Fraction: setPlaceholderText(tr("0 to 1, or an expression")); break;
   }
 }
 

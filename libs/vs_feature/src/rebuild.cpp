@@ -78,7 +78,7 @@ bool on_named(const NamedFace& named, const Face& face, double tol) {
 }
 
 NamedFace transformed(const NamedFace& face, const dtransform& t, std::string name) {
-  NamedFace out{std::move(name), {}, std::nullopt, {}};
+  NamedFace out{std::move(name), {}, std::nullopt, {}, {}};
   out.plane = Plane{t.apply_point(face.plane.origin), normalize(t.apply_vector(face.plane.normal))};
   for (const auto& s : face.samples) {
     out.samples.push_back({t.apply_point(s.point), normalize(t.apply_vector(s.normal))});
@@ -87,6 +87,11 @@ NamedFace transformed(const NamedFace& face, const dtransform& t, std::string na
     kernel::Cylinder c = *face.cylinder;
     c.axis = Axis{t.apply_point(c.axis.origin), normalize(t.apply_vector(c.axis.direction))};
     out.cylinder = c;
+  }
+  if (!face.source.face.is_empty()) {
+    if (auto moved = kernel::transformed(face.source.face, t)) {
+      if (auto f = Face::from(*moved)) out.source = {*f, face.source.reversed};
+    }
   }
   return out;
 }
@@ -329,6 +334,70 @@ class Builder {
                    fmt::format("'{}' is not a sketch", other.label), {other});
     }
     return r;
+  }
+
+  // The plane touching a curved face at (u, v) of its source (rebuild.hpp):
+  // x along the face's u direction (else its v direction), normal out of
+  // the material.
+  Result<SketchPlane> tangent_frame(const NamedFace& named, double u, double v,
+                                    const std::string& face_name, const SubjectRef& owner) {
+    const auto frame = kernel::face_frame_at(named.source.face, u, v);
+    if (named.source.face.is_empty() || !frame) {
+      return error("feature.reference.wrong_kind",
+                   named.source.face.is_empty()
+                       ? fmt::format("a sketch can't sit on the curved face '{}' of '{}'; use a "
+                                     "flat face or a datum plane",
+                                     face_name, owner.label)
+                       : fmt::format("the face '{}' of '{}' has no tangent plane at ({:.6g}, "
+                                     "{:.6g}); move the spot",
+                                     face_name, owner.label, u, v),
+                   {owner});
+    }
+    const dvec3 n = named.source.reversed ? -frame->normal : frame->normal;
+    dvec3 along = frame->u_direction - n * dot(frame->u_direction, n);
+    if (length(along) <= 1e-9) along = frame->v_direction - n * dot(frame->v_direction, n);
+    if (length(along) <= 1e-9) {
+      SketchPlane p = frame_for(Plane{frame->point, n});
+      p.origin = frame->point;
+      return p;
+    }
+    SketchPlane p;
+    p.origin = frame->point;
+    p.x_axis = normalize(along);
+    p.y_axis = normalize(cross(n, p.x_axis));
+    return p;
+  }
+
+  // A sketch's plane: plane_of(), or for a curved face, its tangent plane
+  // at the sketch's spot.
+  Result<SketchPlane> sketch_plane_of(const SketchFeature& sf) {
+    const auto* face = std::get_if<FaceRef>(&sf.plane);
+    if (!face) return plane_of(sf.plane);
+    const NamedFace* named = nullptr;
+    SubjectRef owner;
+    if (const ExternalInput* in = external(face->feature)) {
+      const auto it = std::find_if(in->result.faces.begin(), in->result.faces.end(),
+                                   [&](const NamedFace& n) { return n.name == face->name; });
+      if (it == in->result.faces.end() || !it->curved()) return plane_of(sf.plane);
+      named = &*it;
+      owner = in->subject;
+    } else {
+      auto found = faces_of(*face);
+      if (!found) return found.error();
+      if (!found->named->curved()) return frame_for(found->named->plane);
+      named = found->named;
+      owner = subject_of(face->feature);
+    }
+    auto u = eval(sf.spot.u, "spot u");
+    if (!u) return u.error();
+    auto v = eval(sf.spot.v, "spot v");
+    if (!v) return v.error();
+    if (*u < 0.0 || *u > 1.0 || *v < 0.0 || *v > 1.0) {
+      return error("feature.sketch.bad_spot",
+                   fmt::format("the spot ({:.6g}, {:.6g}) must have u and v from 0 to 1", *u,
+                               *v));
+    }
+    return tangent_frame(*named, *u, *v, face->name, owner);
   }
 
   Result<SketchPlane> plane_of(const PlaneRef& ref) {
@@ -681,11 +750,12 @@ class Builder {
       if (kernel::face_surface_plane(f) || kernel::face_cylinder(f)) continue;
       const auto normals = kernel::surface_normals_at(f, points, settings_.linear_tolerance_mm);
       if (!normals) continue;
-      NamedFace named{"side:" + id.to_string(), Plane{}, std::nullopt, {}};
+      NamedFace named{"side:" + id.to_string(), Plane{}, std::nullopt, {}, {}};
       for (std::size_t i = 0; i < points.size(); ++i) {
         const dvec3 n = op == Operation::Add ? (*normals)[i] : -(*normals)[i];
         named.samples.push_back({points[i], n});
       }
+      named.source = {f, op == Operation::Cut};
       result_.faces.push_back(std::move(named));
       return;
     }
@@ -722,10 +792,11 @@ class Builder {
         for (const Face& f : tool_faces) {
           const auto c = kernel::face_cylinder(f);
           if (!c) continue;
-          NamedFace probe{{}, {}, kernel::Cylinder{axis, radius, c->inward}, {}};
+          NamedFace probe{{}, {}, kernel::Cylinder{axis, radius, c->inward}, {}, {}};
           if (!on_named(probe, f, tol)) continue;
           kernel::Cylinder cyl{axis, radius, op == Operation::Add ? c->inward : !c->inward};
-          result_.faces.push_back({"side:" + id.to_string(), Plane{}, cyl, {}});
+          result_.faces.push_back(
+              {"side:" + id.to_string(), Plane{}, cyl, {}, {f, op == Operation::Cut}});
           break;
         }
       }
@@ -743,7 +814,7 @@ class Builder {
         }
         const dvec3 normal = op == Operation::Add ? fp->normal : -fp->normal;
         result_.faces.push_back(
-            {"side:" + id.to_string(), Plane{(a + b) * 0.5, normal}, std::nullopt, {}});
+            {"side:" + id.to_string(), Plane{(a + b) * 0.5, normal}, std::nullopt, {}, {}});
         break;
       }
     }
@@ -752,7 +823,7 @@ class Builder {
   // --- features ------------------------------------------------------------
 
   Diagnostics build(const SketchFeature& sf) {
-    auto plane = plane_of(sf.plane);
+    auto plane = sketch_plane_of(sf);
     if (!plane) return one(plane.error());
     auto sk = std::make_shared<sketch::Sketch>(sf.sketch);
     sk->set_plane(*plane);
@@ -1041,10 +1112,10 @@ class Builder {
     const dvec3 start_point = plane.origin + dir * start;
     const dvec3 end_point = start_point + dir * depth;
     if (ex.operation == Operation::Add) {
-      result_.faces.push_back({"start", Plane{start_point, -dir}, std::nullopt, {}});
-      result_.faces.push_back({"end", Plane{end_point, dir}, std::nullopt, {}});
+      result_.faces.push_back({"start", Plane{start_point, -dir}, std::nullopt, {}, {}});
+      result_.faces.push_back({"end", Plane{end_point, dir}, std::nullopt, {}, {}});
     } else if (ex.extent == Extent::Blind || ex.extent == Extent::UpToPlane) {
-      result_.faces.push_back({"end", Plane{end_point, -dir}, std::nullopt, {}});
+      result_.faces.push_back({"end", Plane{end_point, -dir}, std::nullopt, {}, {}});
     }
     name_sides(tool, sk, *profiles, dir, ex.operation, /*curved=*/*draft == 0.0);
     return {};
@@ -1107,10 +1178,81 @@ class Builder {
                            dtransform::translate(-ax.origin);
       const dvec3 end_normal = -r.apply_vector(start_normal);
       const double s = rv.operation == Operation::Add ? 1.0 : -1.0;
-      result_.faces.push_back({"start", Plane{c, start_normal * s}, std::nullopt, {}});
-      result_.faces.push_back({"end", Plane{r.apply_point(c), end_normal * s}, std::nullopt, {}});
+      result_.faces.push_back({"start", Plane{c, start_normal * s}, std::nullopt, {}, {}});
+      result_.faces.push_back({"end", Plane{r.apply_point(c), end_normal * s}, std::nullopt, {}, {}});
     }
+    name_revolved_sides(tool, sk, *profiles, ax, turn, rv.operation);
     return {};
+  }
+
+  // Names the faces of a revolve's `tool` that its profiles' curves made,
+  // "side:<curve id>" (rebuild.hpp), by points a quarter, half and three
+  // quarters along each curve, turned half way round: a plane or a
+  // cylinder as such, any other surface by those points and its normals.
+  void name_revolved_sides(const Solid& tool, const sketch::Sketch& sk, const Profiles& profiles,
+                           const Axis& ax, double turn, Operation op) {
+    const double tol = settings_.linear_tolerance_mm;
+    const double s = op == Operation::Add ? 1.0 : -1.0;
+    const dtransform half = dtransform::translate(ax.origin) *
+                            dtransform::rotate(ax.direction, turn / 2) *
+                            dtransform::translate(-ax.origin);
+    const auto tool_faces = kernel::faces(tool);
+    auto curve_points = [&](const Id& id) -> std::vector<dvec2> {
+      std::vector<dvec2> out;
+      for (const double t : {0.25, 0.5, 0.75}) {
+        if (const auto l = sketch::line_geometry(sk, id)) {
+          out.push_back(l->start + (l->end - l->start) * t);
+        } else if (const auto a = sketch::arc_geometry(sk, id)) {
+          out.push_back(a->at(a->start_angle + (a->end_angle - a->start_angle) * t));
+        } else if (const auto c = sketch::circle_geometry(sk, id)) {
+          const double angle = 2.0 * std::numbers::pi * t;
+          out.push_back(c->center + dvec2{std::cos(angle), std::sin(angle)} * c->radius);
+        } else if (const auto bz = sketch::bezier_geometry(sk, id)) {
+          out.push_back(bz->at(t));
+        }
+      }
+      return out;
+    };
+    std::vector<Id> ids = profiles.lines;
+    ids.insert(ids.end(), profiles.curves.begin(), profiles.curves.end());
+    for (const Id& id : ids) {
+      const auto flat = curve_points(id);
+      if (flat.size() != 3) continue;
+      std::vector<dvec3> points;
+      for (const auto& p : flat) points.push_back(half.apply_point(sk.plane().to_model(p)));
+      // A line along the axis makes no face.
+      bool on_axis = true;
+      for (const auto& p : points) {
+        const dvec3 off = p - ax.origin;
+        if (length(off - ax.direction * dot(off, ax.direction)) > tol) on_axis = false;
+      }
+      if (on_axis) continue;
+      const std::string name = "side:" + id.to_string();
+      if (std::any_of(result_.faces.begin(), result_.faces.end(),
+                      [&](const NamedFace& n) { return n.name == name; })) {
+        continue;
+      }
+      for (const Face& f : tool_faces) {
+        const auto d = kernel::distance_to(f, points[1]);
+        if (!d || *d > tol) continue;
+        const auto normals = kernel::surface_normals_at(f, points, tol);
+        if (!normals) continue;
+        if (const auto fp = kernel::face_surface_plane(f)) {
+          result_.faces.push_back({name, Plane{points[1], fp->normal * s}, std::nullopt, {}, {}});
+        } else if (const auto c = kernel::face_cylinder(f)) {
+          kernel::Cylinder cyl = *c;
+          if (op == Operation::Cut) cyl.inward = !cyl.inward;
+          result_.faces.push_back({name, Plane{}, cyl, {}, {f, op == Operation::Cut}});
+        } else {
+          NamedFace named{name, Plane{}, std::nullopt, {}, {f, op == Operation::Cut}};
+          for (std::size_t i = 0; i < points.size(); ++i) {
+            named.samples.push_back({points[i], (*normals)[i] * s});
+          }
+          result_.faces.push_back(std::move(named));
+        }
+        break;
+      }
+    }
   }
 
   // --- sweep and loft --------------------------------------------------------
@@ -1135,7 +1277,7 @@ class Builder {
     }
     if (!best) return;
     const dvec3 normal = op == Operation::Add ? best->normal : -best->normal;
-    result_.faces.push_back({std::move(name), Plane{point, normal}, std::nullopt, {}});
+    result_.faces.push_back({std::move(name), Plane{point, normal}, std::nullopt, {}, {}});
   }
 
   // The path drawn in a sketch, as one chain of model-space segments. An
