@@ -75,8 +75,9 @@ source's along its handle, at the distance, and the middle leg only stays
 Parallel. The counts still leave no freedom and nothing repeated.
 
 The result is exact at the ends, in position and direction, and
-approximate between them: about 0.01 to 0.2 mm on gentle curves at 1.5 mm,
-more on tightly bent ones. `LinkedOffset::bezier_deviation` measures it and
+approximate between them: measured at a 1.5 mm thickness, 0.001 to 0.08 mm
+on gentle 50 mm curves, but about 1 mm on a strongly S-shaped one (whose
+handles cross the curve), growing roughly in proportion to the thickness. `LinkedOffset::bezier_deviation` measures it and
 the dialog says it. A Bézier with a handle of no length (no direction to
 hold), or whose offset an inside corner trims (its ends no longer square
 off the source), is refused (`sketch.offset.not_linkable`, naming it).
