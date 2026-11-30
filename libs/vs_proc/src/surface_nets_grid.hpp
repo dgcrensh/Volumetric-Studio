@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "vs/proc/field.hpp"
+#include "vs/proc/tiles.hpp"
 
 namespace vs::proc::nets {
 
@@ -114,6 +115,7 @@ inline const std::array<Round, 7>& rounds() {
 // The samples with a layer of "outside" all round, so the surface closes at
 // the grid's edge. Padded index p is sample p - 1.
 struct Padded {
+  static constexpr bool kSparse = false;
   const SampledField& s;
   std::int64_t n[3];
   float outside;
@@ -143,6 +145,64 @@ struct Padded {
             static_cast<std::uint64_t>(j)) *
                static_cast<std::uint64_t>(n[0] - 1) +
            static_cast<std::uint64_t>(i);
+  }
+  // Every cube may be crossed.
+  [[nodiscard]] std::int64_t skip_to(std::int64_t i, std::int64_t, std::int64_t) const { return i; }
+};
+
+// Tiled samples (decision 0043) with the same layer of "outside" all
+// round. Only samples of stored tiles' closed boxes are ever read.
+struct PaddedTiles {
+  static constexpr bool kSparse = true;
+  const TiledSamples& s;
+  const TileLayout& l;
+  std::int64_t n[3];
+  float outside;
+
+  explicit PaddedTiles(const TiledSamples& samples)
+      : s(samples),
+        l(*samples.layout),
+        n{static_cast<std::int64_t>(samples.grid().nx) + 2,
+          static_cast<std::int64_t>(samples.grid().ny) + 2,
+          static_cast<std::int64_t>(samples.grid().nz) + 2},
+        outside(static_cast<float>(samples.grid().cell)) {}
+
+  [[nodiscard]] float at(std::int64_t i, std::int64_t j, std::int64_t k) const {
+    if (i <= 0 || j <= 0 || k <= 0 || i >= n[0] - 1 || j >= n[1] - 1 || k >= n[2] - 1) {
+      return outside;
+    }
+    return s.values[l.slot(static_cast<std::uint32_t>(i - 1), static_cast<std::uint32_t>(j - 1),
+                           static_cast<std::uint32_t>(k - 1))];
+  }
+  [[nodiscard]] dvec3 point(std::int64_t i, std::int64_t j, std::int64_t k) const {
+    const GridSpec& g = l.grid;
+    return {g.origin.x + static_cast<double>(i - 1) * g.cell,
+            g.origin.y + static_cast<double>(j - 1) * g.cell,
+            g.origin.z + static_cast<double>(k - 1) * g.cell};
+  }
+  [[nodiscard]] std::uint64_t cell_key(std::int64_t i, std::int64_t j, std::int64_t k) const {
+    return (static_cast<std::uint64_t>(k) * static_cast<std::uint64_t>(n[1] - 1) +
+            static_cast<std::uint64_t>(j)) *
+               static_cast<std::uint64_t>(n[0] - 1) +
+           static_cast<std::uint64_t>(i);
+  }
+  // The tile of padded cube (i, j, k) along an axis: its sample cube
+  // (one less), clamped to the lattice, so cubes in the padding join the
+  // tile on the lattice's edge, whose closed box holds their real corners.
+  [[nodiscard]] std::uint32_t tile(std::size_t axis, std::int64_t p) const {
+    const std::int64_t last = std::max<std::int64_t>(n[axis] - 4, 0);  // the last sample cube
+    const std::int64_t c = std::clamp<std::int64_t>(p - 1, 0, last);
+    return l.tile_of(axis, static_cast<std::uint32_t>(c));
+  }
+  // i if padded cube (i, j, k) may be crossed; else the first cube along
+  // x past the one-sided tile it lies in (whose cubes are none crossed).
+  [[nodiscard]] std::int64_t skip_to(std::int64_t i, std::int64_t j, std::int64_t k) const {
+    const std::uint32_t tx = tile(0, i);
+    if (l.state[l.tile_index(tx, tile(1, j), tile(2, k))] == TileState::Stored) return i;
+    // The tile's last cube: the padding cube after the lattice for the
+    // last tile, else the cube before the next tile's first sample.
+    const std::int64_t last = tx + 1 == l.tiles[0] ? n[0] - 3 : static_cast<std::int64_t>(l.begin(tx + 1)) - 1;
+    return last + 2;
   }
 };
 

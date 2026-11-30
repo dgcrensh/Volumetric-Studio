@@ -50,8 +50,12 @@ void print(const eval::Evaluation& ev, double ms, std::ostream& out) {
                        how(r), r.key ? r.key->to_hex().substr(0, 12) : std::string("-"),
                        r.stale_contents ? "  (showing stale contents)" : "");
     if (const proc::FieldContents* fc = proc::field_contents(r)) {
-      const auto& g = fc->samples.grid;
-      out << fmt::format("    field {} x {} x {} samples, {} mm apart\n", g.nx, g.ny, g.nz, g.cell);
+      if (!fc->samples.empty()) {
+        const proc::TileLayout& l = *fc->samples.layout;
+        const auto& g = l.grid;
+        out << fmt::format("    field {} x {} x {} samples, {} mm apart ({} evaluated, {} of {} tiles)\n", g.nx,
+                           g.ny, g.nz, g.cell, l.evaluated, l.stored_tiles, l.state.size());
+      }
       if (const mesh::Mesh* m = proc::contents_mesh(r)) {
         out << fmt::format("    mesh {} triangles, {} vertices, {} seam{} stitched\n",
                            m->triangle_count(), m->vertex_count(), fc->stitched.size(),

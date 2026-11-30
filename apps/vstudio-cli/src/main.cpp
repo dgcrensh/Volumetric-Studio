@@ -97,7 +97,7 @@ Commands:
                     that keeps its graph, and save
   unbake <project.vsproj> <volume> [--out <project>]
                     Restore a baked volume's graph, and save
-  bench-gyroid [--size <mm>] [--cell <mm>] [--threads N] [--3mf <file>]
+  bench-gyroid [--size <mm>] [--cell <mm>] [--threads N] [--skin] [--3mf <file>]
                     Time the gyroid_infill template in a cube (default 100 mm at a
                     0.5 mm grid), stage by stage: the CPU baseline. --threads takes
                     0 (every core, the default) to 256

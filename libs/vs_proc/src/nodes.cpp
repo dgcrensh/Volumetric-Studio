@@ -558,8 +558,9 @@ void add_conversions(NodeRegistry& r) {
   r.add(make(
       "convert.field_to_mesh", "convert",
       "Meshes a field's region (where it is negative) by surface nets on a grid over the "
-      "boundary's box, `cell_size` apart (0: 64 cells along its longest side). The cost grows "
-      "with the cube of 1 / cell_size; `samples` says how many grid points it evaluated",
+      "boundary's box, `cell_size` apart (0: 64 cells along its longest side), evaluating "
+      "only where the surface may be. The cost grows with up to the cube of 1 / cell_size; "
+      "`samples` says how many grid points it evaluated",
       {in("field", P::Field), in("cell_size", P::Scalar, num(0))},
       {out("mesh", P::Mesh), out("samples", P::Scalar, "grid points evaluated (the cost)"),
        out("triangles", P::Scalar)},
@@ -570,23 +571,29 @@ void add_conversions(NodeRegistry& r) {
           return;
         }
         if (cell > 0.0 && !check_size(ctx, "cell_size", cell)) return;
-        auto grid = grid_covering(ctx.inputs().bounds, cell);
-        if (!grid) {
-          if (grid.error().code == "proc.sample.too_large") {
-            ctx.infeasible({"cell_size"}, grid.error().message);
+        const auto refuse = [&](const core::Diagnostic& d) {
+          if (d.code == "proc.sample.too_large") {
+            ctx.infeasible({"cell_size"}, d.message);
           } else {
-            ctx.fail(grid.error().message);
+            ctx.fail(d.message);
           }
-          return;
-        }
-        const SampledField samples = sample(*ctx.field("field"), *grid, ctx.pool(), ctx.cancel());
+        };
+        auto grid = lattice_covering(ctx.inputs().bounds, cell);
+        if (!grid) return refuse(grid.error());
+        // Only the tiles the surface may cross (decision 0043).
+        const Field& field = ctx.field("field");
+        auto layout = classify_tiles(*field, *grid, {}, ctx.pool(), ctx.cancel());
+        if (ctx.cancelled()) return;
+        if (!layout) return refuse(layout.error());
+        const double evaluated = static_cast<double>((*layout)->evaluated);
+        const TiledSamples samples = sample_tiles(*field, std::move(layout).value(), ctx.pool(), ctx.cancel());
         if (ctx.cancelled()) return;
         const FieldMesh net = surface_nets(samples, ctx.pool(), ctx.cancel());
         if (ctx.cancelled()) return;
         auto m = std::make_shared<mesh::Mesh>(to_mesh(net, ctx.inputs().volume));
         const auto triangles = static_cast<double>(m->triangle_count());
         ctx.set("mesh", MeshValue(std::move(m)));
-        ctx.set("samples", static_cast<double>(grid->size()));
+        ctx.set("samples", evaluated);
         ctx.set("triangles", triangles);
       }));
   r.add(make(

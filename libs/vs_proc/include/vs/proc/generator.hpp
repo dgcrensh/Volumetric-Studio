@@ -12,14 +12,15 @@
 //      (gather_inputs(), which tessellates the boundary and patches) and
 //      makes the seams of the surfaces joining the volume (M11);
 //   2. (job, worker thread) evaluates the graph with the generator's node
-//      cache, samples the contents field on the grid covering the
-//      boundary's bounding box, and meshes it (mesher.hpp: clipped to the
+//      cache, samples the contents field on the lattice covering the
+//      boundary's bounding box, only in tiles the clipped surface may cross
+//      (tiles.hpp, decision 0043), and meshes it (mesher.hpp: clipped to the
 //      boundary, surface nets, seams stitched in).
 //
 // The result is the mesh (GeneratedContents::mesh), which the engine
 // checks for containment and the weld takes as it is, plus FieldContents
 // (an eval::ExtraContents): the field and its samples. The output hash
-// covers the mesh, the samples and the grid, which is what the engine's
+// covers the mesh, the samples and their tiles, which is what the engine's
 // output hashes and determinism check compare. Published outputs are
 // measured on the mesh (M12): volume, mass, area, centre of gravity and
 // envelope as eval::measure_mesh() measures any mesh, and quantity
@@ -55,7 +56,9 @@ namespace vs::proc {
 
 struct FieldContents final : eval::ExtraContents {
   Field field;
-  SampledField samples;                // the contents field, not clipped
+  // The contents field, not clipped, on the tiles the clipped surface may
+  // cross (decision 0043; tiles.hpp).
+  TiledSamples samples;
   std::vector<core::Id> stitched;      // surfaces whose seams the mesh conforms to
   std::size_t moved_vertices = 0;      // moved inward for containment (mesher.hpp)
   [[nodiscard]] Hash256 hash() const override;

@@ -122,6 +122,7 @@ TEST_CASE("The sample files read, check and evaluate", "[proc][data]") {
   REQUIRE(ev.ok());
   const FieldContents* fc = field_contents(ev.volumes.at(0));
   REQUIRE(fc != nullptr);
-  CHECK(fc->samples.grid.nx == 41);
+  CHECK(fc->samples.grid().nx == 41);
+  REQUIRE(fc->samples.has(0, 15, 10));
   CHECK(fc->samples.at(0, 15, 10) == 0.0f);  // on the -x face
 }

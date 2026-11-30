@@ -81,6 +81,7 @@
 #include "vs/proc/distance.hpp"
 #include "vs/proc/field.hpp"
 #include "vs/proc/inputs.hpp"
+#include "vs/proc/tiles.hpp"
 
 namespace vs::proc {
 
@@ -99,6 +100,10 @@ struct FieldMesh {
 // The surface of {samples < 0}. With a pool, the passes run on it (L1b);
 // the mesh is the same, bit for bit, on any number of threads.
 FieldMesh surface_nets(const SampledField& samples, eval::ThreadPool* pool = nullptr,
+                       const eval::CancellationToken* cancel = nullptr);
+// The same on tiled samples (decision 0043): the mesh the dense grid's
+// samples would give, bit for bit, visiting only stored tiles' cubes.
+FieldMesh surface_nets(const TiledSamples& samples, eval::ThreadPool* pool = nullptr,
                        const eval::CancellationToken* cancel = nullptr);
 
 // --- surface nets in two steps (L1b; decision 0019) ------------------------------------
@@ -143,6 +148,10 @@ UnmergedNet unmerged_net(const SampledField& samples, eval::ThreadPool* pool = n
                          const eval::CancellationToken* cancel = nullptr);
 UnmergedNet unmerged_net_cpu(const SampledField& samples, eval::ThreadPool* pool = nullptr,
                              const eval::CancellationToken* cancel = nullptr);
+// Tiled samples: on the CPU (backends take dense grids only), equal to the
+// dense grid's net element for element.
+UnmergedNet unmerged_net(const TiledSamples& samples, eval::ThreadPool* pool = nullptr,
+                         const eval::CancellationToken* cancel = nullptr);
 
 // Merges each cube's vertices (see surface_nets() above) and compacts.
 // `grid` is the grid the net was made on. `slab_layers` is how many cube
@@ -174,6 +183,10 @@ SampledField clip_to_boundary(const SampledField& samples, const TriangleDistanc
 SampledField clip_to_boundary_cpu(const SampledField& samples, const TriangleDistance& boundary,
                                   double inset = 0.0, eval::ThreadPool* pool = nullptr,
                                   const eval::CancellationToken* cancel = nullptr);
+// The same clip on tiled samples' evaluated values (CPU).
+TiledSamples clip_to_boundary(const TiledSamples& samples, const TriangleDistance& boundary,
+                              double inset = 0.0, eval::ThreadPool* pool = nullptr,
+                              const eval::CancellationToken* cancel = nullptr);
 
 // --- meshing backends (L1b) ------------------------------------------------------------
 //
@@ -235,6 +248,12 @@ struct ContentsMesh {
 // `seams` are the seams of the surfaces joining the volume; `volume` names
 // it (its id goes on every triangle).
 ContentsMesh mesh_contents(const SampledField& samples, const TriangleDistance& boundary,
+                           std::span<const mesh::Seam> seams, const core::SubjectRef& volume,
+                           eval::ThreadPool* pool = nullptr,
+                           const eval::CancellationToken* cancel = nullptr);
+// The same from tiled samples classified with this boundary and
+// kContentsInset (decision 0043): the same mesh, bit for bit.
+ContentsMesh mesh_contents(const TiledSamples& samples, const TriangleDistance& boundary,
                            std::span<const mesh::Seam> seams, const core::SubjectRef& volume,
                            eval::ThreadPool* pool = nullptr,
                            const eval::CancellationToken* cancel = nullptr);

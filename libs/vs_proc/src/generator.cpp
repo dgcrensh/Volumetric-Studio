@@ -1,6 +1,7 @@
 #include "vs/proc/generator.hpp"
 
 #include <algorithm>
+#include <optional>
 #include <utility>
 
 #include <fmt/format.h>
@@ -17,7 +18,7 @@ using model::VolumeStatus;
 
 std::size_t FieldContents::memory_bytes() const {
   return sizeof(FieldContents) + value_bytes(Value(field)) +
-         samples.values.capacity() * sizeof(float) + stitched.capacity() * sizeof(core::Id);
+         samples.memory_bytes() + stitched.capacity() * sizeof(core::Id);
 }
 
 Hash256 FieldContents::hash() const {
@@ -145,27 +146,52 @@ eval::ContentsGenerator::Job ProceduralGenerator::prepare(
       out.status = VolumeStatus::Failed;
       return;
     }
-    auto grid = grid_covering(inputs->bounds, ev.cell_size);
-    if (!grid) {
-      Diagnostic d = grid.error();
+    // The lattice over the boundary's box, sampled only in tiles the
+    // clipped surface may cross (decision 0043).
+    const auto fail_sampling = [&](Diagnostic d) {
       for (const auto& n : graph->nodes) {
         if (n.type == "output") d.subjects.push_back(node_subject(n));
       }
       d.subjects.push_back(inputs->volume_subject);
       out.diagnostics.add(std::move(d));
       out.status = VolumeStatus::Failed;
+    };
+    auto grid = lattice_covering(inputs->bounds, ev.cell_size);
+    if (!grid) return fail_sampling(grid.error());
+    TileOptions tiling;
+    tiling.boundary = inputs->boundary.get();
+    tiling.inset = kContentsInset;
+    auto tiles = classify_tiles(**ev.contents, *grid, tiling, &pool, &cancel);
+    if (cancel.cancelled()) {
+      out.cancelled = true;
       return;
     }
+    if (!tiles) return fail_sampling(tiles.error());
     auto fc = std::make_shared<FieldContents>();
     fc->field = *ev.contents;
     bool sampling_cancelled = false;
-    fc->samples = sample(*fc->field, *grid, &pool, &cancel, &sampling_cancelled);
+    const std::shared_ptr<const TileLayout> kept = std::move(tiles).value();
+    // When nearly every tile is stored and a backend (the GPU) is
+    // installed, the whole grid goes through the backends as before
+    // decision 0043: they take dense grids only. The mesh and the kept
+    // samples are the same either way.
+    const bool backends = sampling_backend() != nullptr || meshing_backend() != nullptr;
+    const bool dense = backends && grid->size() <= kMaxGridSamples && 4 * kept->evaluated >= 3 * grid->size();
+    std::optional<SampledField> whole;
+    if (dense) {
+      whole = sample(*fc->field, *grid, &pool, &cancel, &sampling_cancelled);
+      if (!sampling_cancelled && !cancel.cancelled()) fc->samples = from_dense(*whole, kept);
+    } else {
+      fc->samples = sample_tiles(*fc->field, kept, &pool, &cancel, &sampling_cancelled);
+    }
     if (sampling_cancelled || cancel.cancelled()) {
       out.cancelled = true;
       return;
     }
     ContentsMesh cm =
-        mesh_contents(fc->samples, *inputs->boundary, *seams, inputs->volume_subject, &pool, &cancel);
+        whole ? mesh_contents(*whole, *inputs->boundary, *seams, inputs->volume_subject, &pool, &cancel)
+              : mesh_contents(fc->samples, *inputs->boundary, *seams, inputs->volume_subject, &pool, &cancel);
+    whole.reset();
     if (cm.cancelled || cancel.cancelled()) {
       out.cancelled = true;
       return;

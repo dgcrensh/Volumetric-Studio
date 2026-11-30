@@ -173,7 +173,10 @@ TEST_CASE("field_to_mesh and mesh_to_field convert explicitly", "[proc][mesher][
   const auto& m = std::get<MeshValue>(mesher->outputs[0]);
   REQUIRE(m);
   require_closed(*m);
-  CHECK(std::get<double>(mesher->outputs[1]) == 41.0 * 41.0 * 41.0);  // the cost
+  // The cost: the points evaluated, only where the surface may be
+  // (decision 0043), so fewer than the 41^3 of the whole grid.
+  CHECK(std::get<double>(mesher->outputs[1]) > 0.0);
+  CHECK(std::get<double>(mesher->outputs[1]) < 41.0 * 41.0 * 41.0);
   CHECK(std::get<double>(mesher->outputs[2]) == static_cast<double>(m->triangle_count()));
 
   const NodeRun* back = ev.find(to_field);

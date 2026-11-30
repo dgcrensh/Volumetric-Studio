@@ -1,6 +1,6 @@
 # 0043: Sparse tiled sampling, and a memory budget in place of the sample cap
 
-Nov 30, 2026 · **proposed, not built** · follows decisions 0011, 0019, 0028
+Nov 30, 2026 · **phase 1 built; phases 2 and 3 proposed** · follows decisions 0011, 0019, 0028
 
 ## Context
 
@@ -107,55 +107,73 @@ the more of it is empty.
    cell of the patch", "within three cells of the outline", decision
    0011). A project of its own, if case A becomes the problem; not here.
 
-## Decision (proposed)
+## Decision
 
-### 1. Sparse tiles on one lattice
+### 1. Sparse tiles on one lattice (phase 1, built)
 
-- **`SparseGrid`**: the lattice (`GridSpec` as today), divided into tiles
-  of `kTileCubes` = 16 cubes a side, each tile *outside* (every sample
-  ≥ 0), *inside* (every sample < 0) or *stored*. A stored tile owns the
-  samples `[16t, 16t + 16)` on each axis; the mesher reads the +1 face
-  from the neighbour. Where that neighbour is skipped, its face samples
-  next to a stored tile are sampled too (a halo), so a stored tile's cubes
-  always have all eight corners. At full occupancy (case A) this is
-  exactly the dense grid's samples, with no tile overhead.
+- **`TileLayout`** (`tiles.hpp`): the lattice (`GridSpec` as before, from
+  `lattice_covering()`), divided into tiles of `kTileCubes` = 16 cubes a
+  side. Tile t owns samples `[16t, 16t + 16)` on each axis (the last tile
+  also the lattice's last sample); its closed box reaches the next tile's
+  first sample, so every cube lies in exactly one tile's closed box. Each
+  tile is *Outside* (every sample of its closed box ≥ 0), *Inside* (every
+  sample < 0), *Stored* (may be crossed: every sample it owns is
+  evaluated) or *Halo* (one-sided, but a stored tile below it on some axis
+  reads its lower faces, so those faces, and only those, are evaluated
+  and kept). At full occupancy (case A) the values are exactly the dense
+  grid's, with no tile overhead.
 - **Points by global index.** A sample's position is always
-  `origin + i * cell` with the global `i`, never a tile origin plus a local
-  offset, so a point's value is the dense grid's bit for bit, on the CPU
-  and the GPU.
+  `grid.point(i, j, k)` with the global index, as `sample()` computes it,
+  so every value is the dense grid's bit for bit.
 - **`FieldExpr::bound(box)`**: an interval over a box, never narrower
-  than the samples can be. Combinators use interval arithmetic (union,
+  than the field. Combinators use interval arithmetic (union,
   intersection, difference, negate, abs, add, multiply, scale, clamp,
-  offset, shell; smooth booleans through their monotonicity). Fields that
-  are distances (sphere, box, cylinder, plane, half space, mesh signed
-  and unsigned, strut lattices, Voronoi walls, decision 0042) use their
-  value at the box's centre ± the half diagonal; `TriangleDistance` may
-  later give the exact box distance from its BVH. TPMS, instances and
-  anything without a bound return (−∞, ∞): never skipped, still correct.
-  The clip is a max with the boundary's distance, so even an unbounded
-  infill is skipped outside the boundary (case D: 94 % of the box). A
-  small margin covers FP64 rounding and the FP32 sample (a value that
-  rounds to −0 counts as outside, as in `surface_nets()`).
-- **Classification is on the clipped field**, on the calling thread
-  (thousands of tiles, microseconds each). Tiles on the grid's edge that
-  would be inside are stored, because the mesher pads the grid with
-  outside samples (only `convert.field_to_mesh`, which has no clip, can
-  have one).
-- **Sampling, clip and unmerged net** walk stored tiles in grid order
-  (z layers of tiles on the pool, as today) and produce the same
-  `UnmergedNet` as the dense path, element for element. `merge_net()`,
-  the seams, containment and everything after the net are
-  unchanged: they already work on crossed cubes only.
+  offset, shell; smooth booleans through their monotonicity, since
+  `smooth_min`'s partial derivatives are h and 1 − h). Fields that are
+  distances (sphere, box, cylinder, plane, half space, mesh signed and
+  unsigned, constant-thickness strut lattices, Voronoi walls) use their
+  value at the box's centre ± the half diagonal. TPMS, graded lattices
+  and instances are unbounded: never skipped, still correct. The clip is
+  a max with the boundary's distance (also centre ± half diagonal), so
+  even an unbounded infill is skipped outside the boundary. A slack of
+  1e-6 mm plus 1e-9 of the value covers the bounds' own rounding.
+- **`classify_tiles()`** works on the clipped field, on the pool, and
+  never calls a tile on the lattice's edge Inside (surface nets pads the
+  grid with outside samples; only `convert.field_to_mesh`, which has no
+  clip, can have one). It depends only on the field, the lattice and the
+  boundary, never on threads.
+- **`sample_tiles()`, `clip_to_boundary()` and `unmerged_net()`** on
+  `TiledSamples` evaluate and visit only stored tiles' cubes. The CPU
+  net's loops are now templates over the padded samples (`Padded`, dense;
+  `PaddedTiles`, tiled): rows skip one-sided tiles' cubes, and a grid
+  point's edges are those of the cube it is the lowest corner of, so the
+  polygon pass skips the same points. The net is the dense grid's,
+  element for element. The 32-bit `cell_of` entry per cube of the grid
+  became `CubeIndex`, a directory of 16³ blocks holding only crossed
+  cubes, on the dense path too. `merge_net()`, the seams and containment
+  are unchanged.
 - **The dense path stays as the reference**, as `surface_nets_reference()`
-  did in decision 0019: tests compare sparse and dense meshes element by
-  element.
+  did in decision 0019: `test_tiles.cpp` compares the two.
+- **The generator, `convert.field_to_mesh` and `bench-gyroid`** use tiles.
+  The node's `samples` output is the points it evaluated. `inspect`'s
+  preview is still dense: it samples a coarse grid.
+- **Backends take dense grids.** When a sampling or meshing backend (the
+  GPU) is installed and at least three quarters of the lattice is
+  evaluated anyway, the generator samples and meshes the whole grid
+  through the backends as before and keeps the tiles' values from it
+  (`from_dense()`): the same samples and the same mesh, so the result
+  never depends on which path ran (tested with exact pass-through
+  backends). A tiled GPU path is phase 3.
+- **The cap** counts stored values in phase 1 (still 2^24); the lattice
+  itself may have up to 2^36 points (`kMaxLatticePoints`, about 4,096 a
+  side), which keeps the classification to at most 2^24 tiles.
 
-Why tiles of 16: one tile is 4,096 samples (16 KB), the classifier runs on
-about 15,600 tiles for a 0.25 mm 100 mm box, and the measurements above
-use it. 32 keeps more tiles (case B at 0.5 mm: 54.8 % against 35.3 %).
-To be timed in phase 1, not fixed now.
+16 cubes a tile: one stored tile is 4,096 floats (16 KB) and a halo about
+770, and the lattice of a 0.25 mm, 100 mm box has 15,625 tiles,
+classified in under 2 ms on 4 threads. 32 keeps more tiles (case B at
+0.5 mm: 54.8 % against 35.3 %).
 
-### 2. A memory budget in place of the sample cap
+### 2. A memory budget in place of the sample cap (phase 2, proposed)
 
 - **Lattice limit** (`proc.sample.too_large`, kept): only what the index
   arithmetic needs, at most 2^20 points an axis. In the ±1,000 mm working
@@ -182,23 +200,20 @@ To be timed in phase 1, not fixed now.
 
 ### 3. Files, hashes, GPU
 
-- **`FieldContents`** keeps the field's samples for the stored tiles only,
-  plus the tile map. Its hash covers the lattice, the map and the stored
-  samples, so the engine output hash of every procedural sample changes
-  once, with a `kEngineVersion` bump (2 to 3). Every *mesh* stays bit for
-  bit what it is today; the tests check those hashes, not just the
-  output hashes. The contents cache counts the stored bytes, so a slim
-  part stops taking 64 MB of the cache per volume.
-- **GPU sampling**: `SamplingBackend` gets an optional `sample_tiles()`
-  (a list of stored tiles, one dispatch with tile indices in a buffer);
-  a backend that doesn't implement it declines and the CPU samples. The
-  GLSL point is the global-index formula above, so no new exactness
-  question arises. The meshing backend declines sparse grids at first;
-  calibration (decision 0019) already keeps every meshing stage on the CPU
-  on the desktop.
-- **Determinism**: classification depends only on the field and the
-  lattice, never on threads or the backend. A wrong *stored* costs time;
-  a wrong *skipped* would change the mesh, so it is what the tests hunt.
+- **`FieldContents::samples`** is `TiledSamples`: the field's values on
+  stored tiles and halo faces, with the layout. Its hash covers the
+  lattice, the tile states and the values, so a procedural volume's
+  output hash changes. No `kEngineVersion` bump: no golden value, cache
+  key or saved file covers `FieldContents` (it lives in memory only), and
+  every mesh is unchanged; the bench's digests on the 100 mm gyroid are
+  `main`'s. The contents cache counts the stored bytes, so a slim part no
+  longer holds 64 MB of the cache per volume.
+- **GPU sampling of tiles** (phase 3): `SamplingBackend` would get an
+  optional `sample_tiles()` (stored tiles' indices in a buffer, one
+  dispatch); the GLSL point is the global-index formula above, so no new
+  exactness question arises.
+- **Determinism**: a wrong *stored* costs time; a wrong *skipped* would
+  change the mesh, so it is what the tests hunt.
 
 ## Expected gains
 
@@ -219,22 +234,45 @@ surface really is everywhere, and the budget is what lets it run on a
 machine with the memory, or says honestly that it can't. Cutting A's
 triangles is candidate 4 or a coarser cell.
 
+## Phase 1 results
+
+`vstudio-cli bench-gyroid --size 100 --threads 4` on the same 4-core
+container as above; `--skin` meshes only the 1.2 mm skin (no infill), so
+the surface is the cube's sides.
+
+| Run | Before | Phase 1 |
+| --- | --- | --- |
+| gyroid, 0.5 mm | engine 10.3 s, peak 1,249 MB | 9.1 s, 1,255 MB; every tile stored; mesh digests `e5cdb4b8…` merged, `402f515f…` final, as before |
+| skin, 0.5 mm | 8.1M samples | 1,197 of 2,197 tiles, 4.2M values; engine 1.6 s, 229 MB |
+| skin, 0.25 mm | refused (64.5M samples) | 3,458 of 15,625 tiles, 15.7M values; engine 6.9 s, 830 MB |
+| skin, 0.2 mm | refused | refused: 27.6M values, past 2^24 (phase 2) |
+| gyroid, 0.39 mm | refused | refused: 17.2M values (phase 2) |
+
+Classification took under 2 ms in every run. The skin at 0.5 mm keeps more
+than its share of tiles because the lattice's last tile is half a tile
+deep: the tile before it reaches within 4 mm of the skin, and the centre ±
+half diagonal bound can't call it one-sided. An exact box distance from
+the boundary's BVH would.
+
 ## Plan
 
-**Phase 1: sparse sampling, the same meshes.** `FieldExpr::bound()`,
-`SparseGrid`, classification, sparse `sample()`, `clip_to_boundary()` and
-`unmerged_net_cpu()`; the generator, `convert.field_to_mesh` and
-`inspect` on it. The cap counts stored samples (same 2^24), so nothing
-that runs today is refused and slim parts get through at once.
-`kEngineVersion` 3. `bench-gyroid --boundary cube|sphere|rod` to measure
-the table above for real. Tests:
-- the classifier against dense samples on thousands of random field trees
-  (every op, exact zeros, tiny boxes, the grid's edges): no skipped tile
-  may hold a sample of the wrong sign;
-- sparse against dense meshes element by element (random fields, every
-  template, the four cases at a coarse cell) at 1, 3 and 12 threads;
-- every mesh hash in the existing suites unchanged; the output hashes
-  regenerated once, deliberately.
+**Phase 1: sparse sampling, the same meshes (done).** As above. Tests
+(`test_tiles.cpp`):
+- bounds against 80,000 values of 400 random field trees using every op;
+- 90 random fields (every op) on random lattices, unclipped, in a box and
+  in an L: no tile called one-sided has a sample of the other class in
+  its closed box, the tiled samples equal the dense ones wherever kept,
+  and the tiled net and mesh equal the dense ones element for element, on
+  and off a pool;
+- `mesh_contents()` from tiles against dense (a gyroid in an L, a sphere's
+  skin, a lattice with a skin) on 1, 3 and 12 threads;
+- the engine with exact pass-through backends against without: the same
+  output hashes and kept samples;
+- the cap on stored values, the lattice limit, cancellation.
+Every existing suite passes unchanged but for three checks of what is
+kept: `test_acceptance.cpp` and `test_data.cpp` read the kept samples,
+and `test_mesher.cpp`'s `convert.field_to_mesh` evaluates fewer than the
+41³ points of its grid.
 
 **Phase 2: the memory budget.** `proc.mesh.too_large`, the two-step
 estimate, `EngineOptions::procedural_memory_bytes`, the CLI flag, the
@@ -243,16 +281,18 @@ lattice limit stays. Check the 270-byte figure on the desktop with
 Windows' allocator and on the sparse cases, and calibrate it if needed.
 
 **Phase 3, when measured to pay:** `sample_tiles()` on the GPU (for the
-L4 VM, where the GPU samples faster); fusing the net and the merge per
+L4 VM, where the GPU samples faster), exact box distances from the
+boundary's BVH for tighter tiles, and fusing the net and the merge per
 slab of tiles (decision 0028's option 3), which would bring the peak
 toward the final mesh's size.
 
 ## Consequences
 
 - Slim, hollow and diagonal parts mesh at cells several times finer than
-  today in the same memory, and faster.
+  before in the same memory, and faster (phase 1).
 - Dense infills are limited by memory they really need, not by a count
   that is 7 % of it; the error says how much and what cell fits.
-- One `kEngineVersion` bump: caches regenerate once; meshes don't change.
+- Meshes don't change; procedural output hashes do (they cover the kept
+  samples), with no cache key or saved file affected.
 - A new field op must give a bound or accept being sampled everywhere;
   the random-tree test covers each op.
