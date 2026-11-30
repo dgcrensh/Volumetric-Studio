@@ -253,7 +253,8 @@ class MainWindow : public QMainWindow {
   FeatureDialog* edit_feature(const Id& volume, const Id& feature);
   // Sketch mode for a new sketch on `plane` in the tree being edited, or
   // for an existing sketch feature.
-  SketchMode* new_sketch(const feature::PlaneRef& plane, const std::string& name = {});
+  SketchMode* new_sketch(const feature::PlaneRef& plane, const std::string& name = {},
+                         const feature::FaceSpot& spot = {});
   SketchMode* edit_sketch(const Id& volume, const Id& feature);
   [[nodiscard]] SketchMode* sketch_mode() const { return sketch_mode_; }
   // S1: Insert > SVG in sketch mode. Asks for a file when `path` is empty,

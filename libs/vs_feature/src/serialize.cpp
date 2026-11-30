@@ -56,6 +56,10 @@ ojson point_ref_json(const PointRef& ref) {
 void write_definition(ojson& j, const SketchFeature& s) {
   j["type"] = "sketch";
   j["plane"] = plane_ref_json(s.plane);
+  // Only when set, so files and hashes of sketches on planes are unchanged.
+  if (s.spot != FaceSpot{}) {
+    j["spot"] = ojson{{"u", param_json(s.spot.u)}, {"v", param_json(s.spot.v)}};
+  }
   j["sketch"] = ojson::parse(sketch::to_json(s.sketch));
 }
 
@@ -415,6 +419,12 @@ FeatureDefinition read_definition(const json& j, const std::string& where) {
   if (type == "sketch") {
     SketchFeature s;
     if (j.contains("plane")) s.plane = read_plane_ref(j["plane"], where + ".plane");
+    if (j.contains("spot")) {
+      const json& spot = j["spot"];
+      if (!spot.is_object()) fail(where + ".spot", "must be an object");
+      if (spot.contains("u")) s.spot.u = read_param(spot["u"], where + ".spot.u");
+      if (spot.contains("v")) s.spot.v = read_param(spot["v"], where + ".spot.v");
+    }
     auto sk = sketch::sketch_from_json(member(j, "sketch", where).dump());
     if (!sk) fail(where + ".sketch", sk.error().message, sk.error().code);
     s.sketch = std::move(*sk);

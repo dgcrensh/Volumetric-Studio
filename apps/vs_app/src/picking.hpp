@@ -40,10 +40,18 @@ namespace vs::app {
 // A part of a scene item under the cursor.
 struct PickedPart {
   enum class Kind { Face, Edge };
+  PickedPart() = default;
+  PickedPart(Id subject_, ItemRole role_, Kind kind_, std::size_t index_,
+             std::optional<core::dvec3> point_ = std::nullopt)
+      : subject(subject_), role(role_), kind(kind_), index(index_), point(point_) {}
+
   Id subject;
   ItemRole role = ItemRole::Boundary;
   Kind kind = Kind::Face;
   std::size_t index = 0;  // into the item's DisplayMesh::faces or ::edges
+  // Where the pick hit the item (model mm), when the viewport knows: a
+  // sketch on a curved face sits there (decision 0043).
+  std::optional<core::dvec3> point;
   friend bool operator==(const PickedPart&, const PickedPart&) = default;
 };
 
@@ -52,6 +60,10 @@ struct PickedPart {
 struct PickResolution {
   std::optional<feature::FaceRef> face;
   std::optional<feature::PlaneRef> plane;  // planar faces and patches only
+  // A curved face a sketch may sit on (ReferenceChoices::tangent_planes),
+  // and where on it the pick hit, when the pick carried its point.
+  std::optional<feature::PlaneRef> tangent;
+  std::optional<feature::FaceSpot> spot;
   std::optional<feature::EdgeRef> edge;    // edge picks only
   std::string label;                       // as the lists label it
   std::string why;                         // why nothing resolved
@@ -69,6 +81,9 @@ std::vector<std::pair<Id, ItemRole>> pickable_items(const eval::Evaluation& eval
 // when the reference doesn't resolve to a built face.
 struct NamedSurface {
   kernel::Plane plane;
+  // The face as its feature made it, for curved faces a sketch can sit on
+  // (feature::FaceSource): picks turn their point into a spot on it.
+  kernel::Face source;
   std::optional<kernel::Cylinder> cylinder;
   std::vector<feature::SurfacePoint> samples;  // set: neither plane nor cylinder
   bool patch = false;  // a connection surface's patch: either side matches
@@ -84,6 +99,11 @@ bool same_surface(const NamedSurface& a, const NamedSurface& b, double tolerance
 // The surface a face of a displayed B-rep lies on (nullopt for faces that
 // are neither planar nor cylindrical).
 std::optional<NamedSurface> face_surface(const kernel::Face& face);
+
+// Where `point` (model mm, on or near the face) lies on the curved face
+// `ref` names, as a sketch's spot; nullopt when the face has no source.
+std::optional<feature::FaceSpot> spot_on(const eval::Evaluation& evaluation, const Id& tree_volume,
+                                         const feature::FaceRef& ref, const core::dvec3& point);
 
 // Names a picked part for a feature in `tree_volume`'s tree (null: the
 // layout), choosing among `choices` (reference_choices() for that feature).

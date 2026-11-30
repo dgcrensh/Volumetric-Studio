@@ -44,12 +44,21 @@ struct ReferenceChoices {
   std::vector<Choice<feature::PlaneRef>> planes;
   std::vector<Choice<feature::AxisRef>> axes;
   std::vector<Choice<feature::PointRef>> points;
-  std::vector<Choice<feature::FaceRef>> faces;      // planar and cylindrical
+  std::vector<Choice<feature::FaceRef>> faces;      // planar and curved
+  // Curved faces a sketch may sit on, at a spot (decision 0043): a sketch's
+  // plane is one of `planes` or one of these (sketch_planes()).
+  std::vector<Choice<feature::PlaneRef>> tangent_planes;
   std::vector<Choice<Id>> sketches;                 // sketch features
   std::vector<Choice<Id>> solid_features;           // extrude, revolve, sweep, loft (patternable)
   std::vector<std::string> variables;               // names expressions may use
 
-  // The label of a reference, or empty when it isn't among the choices.
+  // What a sketch may sit on: `planes`, then `tangent_planes`.
+  [[nodiscard]] std::vector<Choice<feature::PlaneRef>> sketch_planes() const;
+  // Whether `ref` is one of `tangent_planes` (a curved face).
+  [[nodiscard]] bool is_tangent(const feature::PlaneRef& ref) const;
+
+  // The label of a reference, or empty when it isn't among the choices
+  // (planes: `planes`, then `tangent_planes`).
   [[nodiscard]] std::string label_of(const feature::PlaneRef& ref) const;
   [[nodiscard]] std::string label_of(const feature::AxisRef& ref) const;
   [[nodiscard]] std::string label_of(const feature::PointRef& ref) const;

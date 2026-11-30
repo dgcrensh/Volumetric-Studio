@@ -333,11 +333,11 @@ class DocumentBuilder {
         in.result.axis = axis;
         in.result.faces.push_back(
             {"patch", {cb.frame.origin, cb.frame.normal()},
-             kernel::Cylinder{axis, cb.cylinder->radius, /*inward=*/false}, {}});
+             kernel::Cylinder{axis, cb.cylinder->radius, /*inward=*/false}, {}, {}});
       } else {
         in.result.plane = cb.frame;
         in.result.faces.push_back(
-            {"patch", {cb.frame.origin, cb.frame.normal()}, std::nullopt, {}});
+            {"patch", {cb.frame.origin, cb.frame.normal()}, std::nullopt, {}, {}});
       }
       inputs.references.push_back(std::move(in));
     }
@@ -638,12 +638,12 @@ class DocumentBuilder {
       return faces;
     }
     const auto raw_box = kernel::bounding_box(boundary);
-    faces.push_back({"-x", {raw_box.min, {-1, 0, 0}}, std::nullopt, {}});
-    faces.push_back({"+x", {raw_box.max, {1, 0, 0}}, std::nullopt, {}});
-    faces.push_back({"-y", {raw_box.min, {0, -1, 0}}, std::nullopt, {}});
-    faces.push_back({"+y", {raw_box.max, {0, 1, 0}}, std::nullopt, {}});
-    faces.push_back({"-z", {raw_box.min, {0, 0, -1}}, std::nullopt, {}});
-    faces.push_back({"+z", {raw_box.max, {0, 0, 1}}, std::nullopt, {}});
+    faces.push_back({"-x", {raw_box.min, {-1, 0, 0}}, std::nullopt, {}, {}});
+    faces.push_back({"+x", {raw_box.max, {1, 0, 0}}, std::nullopt, {}, {}});
+    faces.push_back({"-y", {raw_box.min, {0, -1, 0}}, std::nullopt, {}, {}});
+    faces.push_back({"+y", {raw_box.max, {0, 1, 0}}, std::nullopt, {}, {}});
+    faces.push_back({"-z", {raw_box.min, {0, 0, -1}}, std::nullopt, {}, {}});
+    faces.push_back({"+z", {raw_box.max, {0, 0, 1}}, std::nullopt, {}, {}});
     return faces;
   }
 

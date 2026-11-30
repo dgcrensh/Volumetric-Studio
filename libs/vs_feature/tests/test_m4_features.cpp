@@ -407,9 +407,9 @@ TEST_CASE("fillets round the edge of a hole", "[feature][fillet]") {
       2 * kPi * (3 + (10 - 3 * kPi) / (12 - 3 * kPi)) * (1 - kPi / 4);
   CHECK(parts::volume(r.body) == Approx(drilled - ring).epsilon(1e-6));
 
-  // A curved face can't carry a sketch.
+  // A curved face carries a sketch on its tangent plane (decision 0043).
   const Id on_wall = circle_sketch(b.tree, {0, 0}, 1, nullptr, FaceRef{hole, "side:" + circle.to_string()});
-  CHECK(failure_of(b.tree, on_wall) == "feature.reference.wrong_kind");
+  CHECK(failure_of(b.tree, on_wall) == "ok");
 }
 
 TEST_CASE("chamfers bevel edges", "[feature][chamfer]") {

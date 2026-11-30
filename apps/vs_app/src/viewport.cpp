@@ -805,6 +805,11 @@ std::optional<PickedPart> Viewport::pick_at(QPointF position) {
     ctx->ClearSelected(false);
     if (!owner.IsNull()) ctx->AddOrRemoveSelected(owner, false);
     part = Impl::part_of(owner);
+    if (part && n > 0) {
+      // Where the ray hit it: a sketch on a curved face sits there (0043).
+      const gp_Pnt hit = selector->PickedPoint(impl_->pick_rank);
+      part->point = core::dvec3{hit.X(), hit.Y(), hit.Z()};
+    }
     if (part) emit partPicked(*part);
     refresh_all();
     return part;

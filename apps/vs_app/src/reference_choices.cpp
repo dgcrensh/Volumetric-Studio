@@ -98,6 +98,7 @@ void add_tree(const feature::FeatureTree& tree, const feature::RebuildResult* re
           const std::string fl = label + " " + face_label(tree, f.id, face.name);
           out.faces.push_back({fl, FaceRef{f.id, face.name}});
           if (!face.curved()) out.planes.push_back({fl, FaceRef{f.id, face.name}});
+          else if (!face.source.face.is_empty()) out.tangent_planes.push_back({fl, FaceRef{f.id, face.name}});
         }
       }
     }
@@ -114,7 +115,23 @@ std::string find_label(const std::vector<Choice<Ref>>& choices, const Ref& ref) 
 
 }  // namespace
 
-std::string ReferenceChoices::label_of(const feature::PlaneRef& ref) const { return find_label(planes, ref); }
+std::string ReferenceChoices::label_of(const feature::PlaneRef& ref) const {
+  std::string label = find_label(planes, ref);
+  return label.empty() ? find_label(tangent_planes, ref) : label;
+}
+
+std::vector<Choice<feature::PlaneRef>> ReferenceChoices::sketch_planes() const {
+  std::vector<Choice<feature::PlaneRef>> out = planes;
+  out.insert(out.end(), tangent_planes.begin(), tangent_planes.end());
+  return out;
+}
+
+bool ReferenceChoices::is_tangent(const feature::PlaneRef& ref) const {
+  for (const auto& c : tangent_planes) {
+    if (c.ref == ref) return true;
+  }
+  return false;
+}
 std::string ReferenceChoices::label_of(const feature::AxisRef& ref) const { return find_label(axes, ref); }
 std::string ReferenceChoices::label_of(const feature::PointRef& ref) const { return find_label(points, ref); }
 std::string ReferenceChoices::label_of(const feature::FaceRef& ref) const { return find_label(faces, ref); }
@@ -174,6 +191,7 @@ ReferenceChoices reference_choices(const eval::Evaluation& evaluation, const Id&
       const std::string label = "Boundary: " + what;
       out.faces.push_back({label, FaceRef{volume, face.name}});
       if (!face.curved()) out.planes.push_back({label, FaceRef{volume, face.name}});
+      else if (!face.source.face.is_empty()) out.tangent_planes.push_back({label, FaceRef{volume, face.name}});
     }
   }
   for (const auto& s : doc.connections) {

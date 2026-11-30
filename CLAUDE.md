@@ -303,7 +303,10 @@ so they are registered. A new library must also be added to
   `side:<sketch curve id>`, `<k>:<seed id>:<name>` on pattern copies) and
   are found again by plane or cylinder, or for an extruded Bézier's side by
   sampled points and normals (`NamedFace::samples`, `curved()`; decision
-  0040); see `rebuild.hpp`. **Edge
+  0040); see `rebuild.hpp`. Revolves name their sides `side:<curve id>`
+  too, and a sketch on a curved face lies on its tangent plane at
+  `SketchFeature::spot` (u, v from 0 to 1 across the face's `FaceSource`,
+  `kernel::face_frame_at()`; decision 0043). **Edge
   references** are one or two face references: the edges where they meet,
   or every edge of one (decision 0003).
 - **M4 features.** Sweep (path = a whole sketch, one chain), loft (one

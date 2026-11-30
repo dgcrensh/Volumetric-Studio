@@ -1703,7 +1703,8 @@ FeatureDialog* MainWindow::insert_feature(feature::FeatureKind kind) {
     // OK picks the plane, then sketch mode draws the sketch.
     start_dialog(d, {}, [this, d] {
       const feature::Feature chosen = d->feature();
-      new_sketch(chosen.as<feature::SketchFeature>()->plane, chosen.name);
+      const auto* chosen_sketch = chosen.as<feature::SketchFeature>();
+      new_sketch(chosen_sketch->plane, chosen.name, chosen_sketch->spot);
       return true;
     });
     return d;
@@ -2274,7 +2275,8 @@ void MainWindow::clear_node_preview() {
 
 // --- sketch mode --------------------------------------------------------------------------------
 
-SketchMode* MainWindow::new_sketch(const feature::PlaneRef& plane, const std::string& name) {
+SketchMode* MainWindow::new_sketch(const feature::PlaneRef& plane, const std::string& name,
+                                   const feature::FaceSpot& spot) {
   const auto* tree = tree_of(history_.project().document, editing_volume_);
   if (tree == nullptr) return nullptr;
   std::size_t n = 1;
@@ -2282,7 +2284,7 @@ SketchMode* MainWindow::new_sketch(const feature::PlaneRef& plane, const std::st
   sketch::Sketch sk(Id::random(), name.empty() ? fmt::format("Sketch {}", n) : name);
   feature::Feature f;
   f.id = sk.id();
-  f.definition = feature::SketchFeature{std::move(sk), plane};
+  f.definition = feature::SketchFeature{std::move(sk), plane, spot};
   return open_sketch_mode(editing_volume_, std::move(f), true);
 }
 
