@@ -37,9 +37,11 @@
 // (`sketch.offset.self_crossing`). Untangling such loops is not attempted.
 //
 // The result is plain geometry with no constraints, and no link to its
-// source beyond the shared centre points.
+// source beyond the shared centre points; offset_curves_linked() below adds
+// the constraints that hold it (decision 0044).
 
 #include <span>
+#include <string>
 #include <vector>
 
 #include "vs/core/settings.hpp"
@@ -77,11 +79,31 @@ Result<std::vector<OffsetChain>> offset_chains(const Sketch& sketch, std::span<c
 // constraints among `ids` are dropped; curves come back in sketch order.
 std::vector<Id> connected_curves(const Sketch& sketch, std::span<const Id> ids);
 
+// One curve added by an offset, oriented along its chain.
+struct OffsetPiece {
+  Id curve;
+  // The source curve it offsets, or for a corner arc the source's corner
+  // point (its centre).
+  Id source;
+  bool corner = false;
+  // The curve's end points in travel order (null for a circle).
+  Id start;
+  Id end;
+};
+
+// The offset of one chain.
+struct OffsetPath {
+  OffsetChain source;
+  std::vector<OffsetPiece> pieces;
+};
+
 struct SketchOffset {
   // The curves added, chain by chain in travel order.
   std::vector<Id> curves;
   // The points added (curve ends and Bézier handles).
   std::vector<Id> points;
+  // The same curves chain by chain, with their sources.
+  std::vector<OffsetPath> paths;
 };
 
 // Adds the offset of `curves` to `sketch`. On error the sketch is unchanged.
@@ -89,5 +111,57 @@ Result<SketchOffset> offset_curves(Sketch& sketch, std::span<const Id> curves,
                                    const OffsetOptions& options,
                                    const core::ProductSettings& settings =
                                        core::ProductSettings::defaults());
+
+// --- linked offsets (decision 0044) --------------------------------------
+//
+// The same offset, held to its source by constraints, so that moving the
+// source or changing one dimension moves the offset with it: the tool for
+// thickening an open curve into a wall to revolve or extrude.
+//
+// Every offset line is Parallel to its source and every offset arc shares
+// its source's centre. Where an offset point sits square off a source point
+// (open ends, smooth joints, both ends of a corner arc), a line from the
+// source point to it is held square to the source (Perpendicular to a line,
+// through an arc's or circle's centre) at the offset distance; curves with
+// no such point get one, on a construction line from their source's start.
+// The first of these lines carries the one driving dimension (a Distance
+// on the line, the offset's absolute distance, with `expression` if given);
+// every other is Equal to it. Sharp corners (extended or trimmed) need
+// nothing more: they are where the neighbouring offsets meet.
+//
+// With `close_ends`, the lines at an open chain's two ends are real
+// geometry, closing the source and its offset into one loop (a wall);
+// otherwise they are construction like the rest. The constraints are
+// chosen so that, with the source held, the offset has no freedom left and
+// no constraint repeats another.
+//
+// Béziers are refused (`sketch.offset.not_linkable`, naming the curve): the
+// offset of a Bézier is a fit, which no constraint can hold. Everything
+// offset_curves() refuses is refused too. On error the sketch is unchanged.
+
+struct LinkedOffsetOptions {
+  OffsetOptions offset;
+  bool close_ends = true;
+  // The driving dimension's expression (for example a variable's name);
+  // empty for a plain value.
+  std::string expression{};
+};
+
+struct LinkedOffset {
+  SketchOffset offset;
+  // The lines closing open chains' ends (`close_ends`), two per chain.
+  std::vector<Id> caps;
+  // Construction lines and points added to hold the offset.
+  std::vector<Id> construction;
+  // Every constraint added.
+  std::vector<Id> constraints;
+  // The driving dimension: a Distance (length) on a cap or construction line.
+  Id thickness;
+};
+
+Result<LinkedOffset> offset_curves_linked(Sketch& sketch, std::span<const Id> curves,
+                                          const LinkedOffsetOptions& options,
+                                          const core::ProductSettings& settings =
+                                              core::ProductSettings::defaults());
 
 }  // namespace vs::sketch

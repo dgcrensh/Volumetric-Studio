@@ -617,6 +617,18 @@ core::Result<sketch::SketchOffset> SketchEditor::offset(const std::vector<Id>& c
   return added;
 }
 
+core::Result<sketch::LinkedOffset> SketchEditor::offset_linked(const std::vector<Id>& curves,
+                                                               const sketch::LinkedOffsetOptions& options) {
+  finish_tool();
+  sketch::Sketch next = sketch_;
+  auto added = sketch::offset_curves_linked(next, curves, options, settings_);
+  if (!added) return added;
+  record();
+  sketch_ = std::move(next);
+  solve();
+  return added;
+}
+
 std::vector<Id> SketchEditor::offset_targets(const std::vector<Id>& ids, bool whole_chains) const {
   if (whole_chains) return sketch::connected_curves(sketch_, ids);
   std::vector<Id> out;

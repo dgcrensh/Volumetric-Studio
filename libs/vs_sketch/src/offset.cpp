@@ -869,10 +869,13 @@ Result<SketchOffset> offset_curves(Sketch& sketch, std::span<const Id> curves,
   SketchOffset result;
   for (const auto& p : planned) {
     const OffsetChain& chain = *p.chain;
+    OffsetPath path{chain, {}};
     if (p.pieces.empty()) {
       const Entity& src = *sketch.find_entity(chain.curves[0]);
       result.curves.push_back(
           out.add_circle(src.as<Circle>()->center, p.circle_radius, src.construction));
+      path.pieces.push_back({result.curves.back(), src.id, false, {}, {}});
+      result.paths.push_back(std::move(path));
       continue;
     }
     const auto& pieces = p.pieces;
@@ -916,7 +919,12 @@ Result<SketchOffset> offset_curves(Sketch& sketch, std::span<const Id> curves,
           break;
         }
       }
+      const bool corner = pc.source == kNone;
+      path.pieces.push_back({result.curves.back(),
+                             corner ? p.corner_points[last_source] : chain.curves[pc.source],
+                             corner, joint[k], joint[k + 1]});
     }
+    result.paths.push_back(std::move(path));
   }
   sketch = std::move(out);
   return result;

@@ -87,6 +87,8 @@ enum class ToolId {
   ImportSvg,
   // Sketch: modify (decision 0041)
   OffsetCurves,
+  // Decision 0044: offset held by constraints, open ends closed
+  ThickenCurves,
   // Sketch: constrain and dimension (one per sketch::ConstraintKind)
   Coincident,
   PointOnCurve,

@@ -7,14 +7,18 @@
 
 namespace vs::app {
 
-OffsetDialog::OffsetDialog(QWidget* parent) : EditDialog(tr("Offset"), parent) {
+OffsetDialog::OffsetDialog(QWidget* parent, bool linked)
+    : EditDialog(linked ? tr("Thicken") : tr("Offset"), parent), linked_(linked) {
   distance_ = new QDoubleSpinBox;
   distance_->setRange(0.001, 1000);
   distance_->setDecimals(3);
   distance_->setValue(1.0);
   distance_->setSuffix(tr(" mm"));
   distance_->setKeyboardTracking(false);  // preview once a number is typed, not per key
-  form()->addRow(tr("Distance"), distance_);
+  if (linked) {
+    distance_->setToolTip(tr("The wall's thickness: one dimension in the sketch drives it afterwards."));
+  }
+  form()->addRow(linked ? tr("Thickness") : tr("Distance"), distance_);
 
   side_ = new QComboBox;
   side_->addItem(tr("Outward"));
@@ -40,6 +44,22 @@ OffsetDialog::OffsetDialog(QWidget* parent) : EditDialog(tr("Offset"), parent) {
                      static_cast<QWidget*>(corners_), static_cast<QWidget*>(chains_)}) {
     watch(w);
   }
+
+  if (linked) {
+    close_ends_ = new QCheckBox(tr("Close open ends"));
+    close_ends_->setChecked(true);
+    close_ends_->setToolTip(tr("Join each open chain's ends to its offset with lines, making one closed "
+                               "profile to revolve or extrude."));
+    form()->addRow(QString(), close_ends_);
+    watch(close_ends_);
+  }
+}
+
+sketch::LinkedOffsetOptions OffsetDialog::linked_options() const {
+  sketch::LinkedOffsetOptions o;
+  o.offset = options();
+  o.close_ends = close_ends_ == nullptr || close_ends_->isChecked();
+  return o;
 }
 
 sketch::OffsetOptions OffsetDialog::options() const {
@@ -54,6 +74,14 @@ bool OffsetDialog::whole_chains() const { return chains_->isChecked(); }
 QString describe_offset(const sketch::SketchOffset& added, std::size_t sources) {
   return OffsetDialog::tr("%n curve(s) offset", nullptr, static_cast<int>(sources)) + QStringLiteral(": ") +
          OffsetDialog::tr("%n curve(s) added.", nullptr, static_cast<int>(added.curves.size()));
+}
+
+QString describe_offset(const sketch::LinkedOffset& added, std::size_t sources) {
+  return OffsetDialog::tr("%n curve(s) thickened", nullptr, static_cast<int>(sources)) + QStringLiteral(": ") +
+         OffsetDialog::tr("%n curve(s)", nullptr, static_cast<int>(added.offset.curves.size() + added.caps.size())) +
+         QStringLiteral(", ") +
+         OffsetDialog::tr("%n constraint(s) added", nullptr, static_cast<int>(added.constraints.size())) +
+         OffsetDialog::tr("; one thickness dimension drives the wall.");
 }
 
 }  // namespace vs::app
