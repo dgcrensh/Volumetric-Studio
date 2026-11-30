@@ -157,11 +157,12 @@ TEST_CASE("Thicken closes a curve into a held wall in one step", "[app][gui][off
   CHECK(mode->offset_previewing());
   // Two offsets and two caps.
   CHECK(count(ed.sketch(), sketch::EntityKind::Line) == 6);
-  // Without closing the ends the caps are construction: no profile.
+  // Without closing the ends the caps are construction: the wall is open.
   d->close_ends()->setChecked(false);
+  CHECK(mode->offset_previewing());
   auto open = sketch::extract_profiles(ed.sketch(), w.session().settings());
-  REQUIRE(open.ok());
-  CHECK(open->empty());
+  REQUIRE_FALSE(open.ok());
+  CHECK(open.error().code == "sketch.profile.open");
   d->close_ends()->setChecked(true);
   d->side().setCurrentIndex(1);
   d->distance().setValue(2.5);
