@@ -250,7 +250,7 @@ int run_bench_gyroid(std::span<const std::string_view> args, std::ostream& out, 
   o.cell_size = cell;
   if (skin_only) {
     // Only the 1.2 mm skin, no infill: the surface is the box's sides, so
-    // most tiles are one-sided (decision 0043).
+    // most tiles are one-sided (decision 0046).
     proc::Graph g;
     const auto add = [&](std::string type, std::string name, std::map<std::string, proc::Setting, std::less<>> given) {
       proc::Node n;

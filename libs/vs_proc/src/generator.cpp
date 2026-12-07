@@ -147,7 +147,7 @@ eval::ContentsGenerator::Job ProceduralGenerator::prepare(
       return;
     }
     // The lattice over the boundary's box, sampled only in tiles the
-    // clipped surface may cross (decision 0043).
+    // clipped surface may cross (decision 0046).
     const auto fail_sampling = [&](Diagnostic d) {
       for (const auto& n : graph->nodes) {
         if (n.type == "output") d.subjects.push_back(node_subject(n));
@@ -173,7 +173,7 @@ eval::ContentsGenerator::Job ProceduralGenerator::prepare(
     const std::shared_ptr<const TileLayout> kept = std::move(tiles).value();
     // When nearly every tile is stored and a backend (the GPU) is
     // installed, the whole grid goes through the backends as before
-    // decision 0043: they take dense grids only. The mesh and the kept
+    // decision 0046: they take dense grids only. The mesh and the kept
     // samples are the same either way.
     const bool backends = sampling_backend() != nullptr || meshing_backend() != nullptr;
     const bool dense = backends && grid->size() <= kMaxGridSamples && 4 * kept->evaluated >= 3 * grid->size();

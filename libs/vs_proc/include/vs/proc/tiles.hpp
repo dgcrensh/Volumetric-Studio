@@ -1,6 +1,6 @@
 #pragma once
 
-// Sparse tiled sampling (decision 0043).
+// Sparse tiled sampling (decision 0046).
 //
 // A procedural volume's field is sampled on one lattice over the
 // boundary's box (a GridSpec, grid point (i, j, k) at origin + (i, j, k) *

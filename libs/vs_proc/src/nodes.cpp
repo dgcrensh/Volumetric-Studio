@@ -580,7 +580,7 @@ void add_conversions(NodeRegistry& r) {
         };
         auto grid = lattice_covering(ctx.inputs().bounds, cell);
         if (!grid) return refuse(grid.error());
-        // Only the tiles the surface may cross (decision 0043).
+        // Only the tiles the surface may cross (decision 0046).
         const Field& field = ctx.field("field");
         auto layout = classify_tiles(*field, *grid, {}, ctx.pool(), ctx.cancel());
         if (ctx.cancelled()) return;

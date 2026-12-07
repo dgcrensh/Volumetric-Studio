@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tile occupancy of procedural contents on a sampling grid (decision 0043).
+"""Tile occupancy of procedural contents on a sampling grid (decision 0046).
 
 For four shapes in a 100 mm box, at a grid cell given on the command line,
 prints the share of grid cubes the clipped surface crosses (what surface nets

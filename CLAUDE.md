@@ -738,7 +738,7 @@ so they are registered. A new library must also be added to
   `boundary_faces_read()`, into `GraphInputs::boundary_faces`), so pass
   them wherever a graph's inputs are gathered
   (`proc.reference.boundary_face` otherwise).
-- **Sparse tiles** (L1c phase 1, decision 0043, `tiles.hpp`): the
+- **Sparse tiles** (T1 phase 1, decision 0046, `tiles.hpp`): the
   generator samples one lattice over the boundary's box
   (`lattice_covering()`, up to `kMaxLatticePoints`), but only in tiles of
   16³ cubes that `classify_tiles()` can't prove one-sided from

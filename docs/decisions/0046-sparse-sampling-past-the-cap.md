@@ -1,6 +1,6 @@
-# 0043: Sparse tiled sampling, and a memory budget in place of the sample cap
+# 0046: Sparse tiled sampling, and a memory budget in place of the sample cap
 
-Nov 30, 2026 · **phase 1 built; phases 2 and 3 proposed** · follows decisions 0011, 0019, 0028
+Nov 30, 2026 (renumbered from 0043, Dec 7) · **phase 1 built; phases 2 and 3 proposed** · follows decisions 0011, 0019, 0028; phase 2 is one design with decision 0045 (L1c)
 
 ## Context
 
@@ -175,28 +175,38 @@ classified in under 2 ms on 4 threads. 32 keeps more tiles (case B at
 
 ### 2. A memory budget in place of the sample cap (phase 2, proposed)
 
-- **Lattice limit** (`proc.sample.too_large`, kept): only what the index
-  arithmetic needs, at most 2^20 points an axis. In the ±1,000 mm working
-  space that allows a 2 µm cell; it should never be hit in practice.
-- **Memory budget** (`proc.mesh.too_large`, new): an estimate of the
-  peak, checked twice, before the work it guards:
-  1. after classification, before sampling: stored samples × 8 bytes
-     (field and clip);
-  2. after the clip, before the net: that, plus crossed cubes × 270 bytes,
-     the measured peak per crossed cube (counted by a cheap pass over
-     stored tiles; the CPU net already counts before it fills).
+This is one design with the concurrent-generation budget of L1c phase 4
+(`docs/plans/L1c-meshing-memory.md`, decision 0045): one budget, one
+estimate, one gate. That plan adds `EngineOptions::generation_memory_bytes`
+(0 for no limit in the library; the app sets about half the machine's
+physical memory; `vstudio-cli rebuild --memory <MiB>`) and a gate each job
+takes its estimate from before its heavy stage and gives back after its
+mesh. This decision adds only what takes the 2^24 count's place:
 
-  The budget is `EngineOptions::procedural_memory_bytes`, default half the
-  machine's physical memory, with `vstudio-cli --memory-budget <GB>`.
-  It is a resource limit, not a result: it stays out of cache keys and a
-  `too_large` failure is not cached, as a cancelled job isn't (decision
-  0027), so a larger budget or another machine just tries again.
+- **Lattice limit** (`proc.sample.too_large`, kept): only what the index
+  arithmetic needs (`kMaxLatticePoints`, 2^36 points). In the ±1,000 mm
+  working space it should never be hit in practice.
+- **The estimate is the gate's.** Taken in two steps, before the work it
+  guards: after classification, stored samples × 8 bytes (field and
+  clip); after the clip, that plus crossed cubes × the measured bytes per
+  crossed cube of the heaviest stage (270 today; L1c phases 1 to 3 lower
+  it, and its figure is the one to use). The crossed-cube count is the
+  same cheap pass over stored tiles that L1c phase 4 names.
+- **One job larger than the whole budget is refused**, with
+  `proc.mesh.too_large`, rather than let in when the gate is empty: once
+  the 2^24 count goes, nothing else would stop it exhausting memory. This
+  is the one change to L1c phase 4's gate as written ("a request larger
+  than the whole budget is let in when nothing else holds any"); with no
+  budget set (0) nothing is refused, as with no limit there today.
+  The failure is a resource limit, not a result: it stays out of cache
+  keys and isn't cached, as a cancelled job isn't (decision 0027), so a
+  larger budget or another machine just tries again.
 - **The message says what fits.** Crossed cubes go with 1 / cell² and
   stored samples roughly so, so the message gives the estimate, the
   budget and a cell that fits: "A 0.25 mm cell needs about 5.6 GB here
   (18.8M crossed cells), more than the 4 GB budget; a 0.3 mm cell fits."
-  The node editor's `samples` output of `convert.field_to_mesh` becomes
-  the samples actually evaluated.
+  The node editor's `samples` output of `convert.field_to_mesh` is
+  already the samples actually evaluated.
 
 ### 3. Files, hashes, GPU
 
@@ -274,11 +284,12 @@ kept: `test_acceptance.cpp` and `test_data.cpp` read the kept samples,
 and `test_mesher.cpp`'s `convert.field_to_mesh` evaluates fewer than the
 41³ points of its grid.
 
-**Phase 2: the memory budget.** `proc.mesh.too_large`, the two-step
-estimate, `EngineOptions::procedural_memory_bytes`, the CLI flag, the
-message with a cell that fits, not cached. The 2^24 count goes; the
-lattice limit stays. Check the 270-byte figure on the desktop with
-Windows' allocator and on the sparse cases, and calibrate it if needed.
+**Phase 2: the memory budget, with L1c phase 4.** One PR, after L1c
+phase 4's gate or as part of it: the two-step estimate feeding that gate,
+`proc.mesh.too_large` for one job over the whole budget with a cell that
+fits, not cached. The 2^24 count goes; the lattice limit stays. Check the
+per-cube figure on the desktop with Windows' allocator and on the sparse
+cases, and calibrate it if needed.
 
 **Phase 3, when measured to pay:** `sample_tiles()` on the GPU (for the
 L4 VM, where the GPU samples faster), exact box distances from the

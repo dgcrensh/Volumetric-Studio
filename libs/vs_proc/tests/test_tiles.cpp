@@ -1,4 +1,4 @@
-// Sparse tiled sampling (decision 0043): bounds never narrower than the
+// Sparse tiled sampling (decision 0046): bounds never narrower than the
 // field, tiles called one-sided really are, and surface nets on tiles is
 // the dense grid's mesh, bit for bit.
 

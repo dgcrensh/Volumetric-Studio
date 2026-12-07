@@ -530,7 +530,7 @@ double FieldExpr::eval(const dvec3& p) const {
   return std::numeric_limits<double>::quiet_NaN();
 }
 
-// --- bounds (decision 0043) -------------------------------------------------------------
+// --- bounds (decision 0046) -------------------------------------------------------------
 
 namespace {
 

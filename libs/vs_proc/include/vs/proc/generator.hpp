@@ -14,7 +14,7 @@
 //   2. (job, worker thread) evaluates the graph with the generator's node
 //      cache, samples the contents field on the lattice covering the
 //      boundary's bounding box, only in tiles the clipped surface may cross
-//      (tiles.hpp, decision 0043), and meshes it (mesher.hpp: clipped to the
+//      (tiles.hpp, decision 0046), and meshes it (mesher.hpp: clipped to the
 //      boundary, surface nets, seams stitched in).
 //
 // The result is the mesh (GeneratedContents::mesh), which the engine
@@ -57,7 +57,7 @@ namespace vs::proc {
 struct FieldContents final : eval::ExtraContents {
   Field field;
   // The contents field, not clipped, on the tiles the clipped surface may
-  // cross (decision 0043; tiles.hpp).
+  // cross (decision 0046; tiles.hpp).
   TiledSamples samples;
   std::vector<core::Id> stitched;      // surfaces whose seams the mesh conforms to
   std::size_t moved_vertices = 0;      // moved inward for containment (mesher.hpp)

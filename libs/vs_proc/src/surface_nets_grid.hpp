@@ -150,7 +150,7 @@ struct Padded {
   [[nodiscard]] std::int64_t skip_to(std::int64_t i, std::int64_t, std::int64_t) const { return i; }
 };
 
-// Tiled samples (decision 0043) with the same layer of "outside" all
+// Tiled samples (decision 0046) with the same layer of "outside" all
 // round. Only samples of stored tiles' closed boxes are ever read.
 struct PaddedTiles {
   static constexpr bool kSparse = true;

@@ -115,7 +115,7 @@ unsigned cube_mask(const G& g, std::int64_t i, std::int64_t j, std::int64_t k, s
 
 // Calls body(i) for each cube (or grid point, `points`) of row (j, k)
 // that may be crossed: every one on a dense grid, those of stored tiles
-// on a tiled one (decision 0043), in increasing i either way. A grid
+// on a tiled one (decision 0046), in increasing i either way. A grid
 // point's edges are those of the cube it is the lowest corner of, so a
 // point whose cube isn't crossed (or that has no cube: the last padding
 // layer, all outside) has no crossed edge.
@@ -203,7 +203,7 @@ void cube_layer(const G& g, std::int64_t k, std::uint32_t v0, std::size_t c0, Un
 
 // Crossed cube by position: a directory of 16^3 blocks of the padded
 // grid's cubes, a block only where there are crossed cubes, so its memory
-// follows the crossings, not the grid (decision 0043; it was one 32-bit
+// follows the crossings, not the grid (decision 0046; it was one 32-bit
 // entry per cube of the grid).
 class CubeIndex {
  public:

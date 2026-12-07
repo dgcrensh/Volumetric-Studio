@@ -48,7 +48,7 @@ TEST_CASE("Acceptance 1: a shelled boundary unioned with a sphere matches analyt
   REQUIRE(fc != nullptr);
 
   // The lattice covers the boundary's box, 1 mm apart; samples are taken
-  // where the clipped surface may be (decision 0043).
+  // where the clipped surface may be (decision 0046).
   const TiledSamples& sf = fc->samples;
   REQUIRE_FALSE(sf.empty());
   const GridSpec& grid = sf.grid();
