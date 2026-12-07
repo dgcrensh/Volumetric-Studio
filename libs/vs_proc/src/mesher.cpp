@@ -103,7 +103,8 @@ unsigned crossed_tets(unsigned mask) {
   return out;
 }
 
-unsigned cube_mask(const Padded& g, std::int64_t i, std::int64_t j, std::int64_t k, std::array<float, 8>& v) {
+template <typename G>
+unsigned cube_mask(const G& g, std::int64_t i, std::int64_t j, std::int64_t k, std::array<float, 8>& v) {
   unsigned mask = 0;
   for (Index c = 0; c < 8; ++c) {
     v[c] = g.at(i + bit(c, 0), j + bit(c, 1), k + bit(c, 2));
@@ -112,32 +113,61 @@ unsigned cube_mask(const Padded& g, std::int64_t i, std::int64_t j, std::int64_t
   return mask;
 }
 
+// Calls body(i) for each cube (or grid point, `points`) of row (j, k)
+// that may be crossed: every one on a dense grid, those of stored tiles
+// on a tiled one (decision 0046), in increasing i either way. A grid
+// point's edges are those of the cube it is the lowest corner of, so a
+// point whose cube isn't crossed (or that has no cube: the last padding
+// layer, all outside) has no crossed edge.
+template <typename G, typename Body>
+void each_in_row(const G& g, std::int64_t j, std::int64_t k, bool points, const Body& body) {
+  if constexpr (G::kSparse) {
+    (void)points;
+    if (j + 1 >= g.n[1] || k + 1 >= g.n[2]) return;
+    const std::int64_t cubes = g.n[0] - 1;
+    for (std::int64_t i = 0; i < cubes;) {
+      const std::int64_t next = g.skip_to(i, j, k);
+      if (next != i) {
+        i = next;
+        continue;
+      }
+      body(i);
+      ++i;
+    }
+  } else {
+    const std::int64_t end = points ? g.n[0] : g.n[0] - 1;
+    for (std::int64_t i = 0; i < end; ++i) body(i);
+  }
+}
+
 // One z layer of cubes: how many vertices and crossed cubes it has.
-std::pair<std::size_t, std::size_t> count_cube_layer(const Padded& g, std::int64_t k) {
+template <typename G>
+std::pair<std::size_t, std::size_t> count_cube_layer(const G& g, std::int64_t k) {
   std::size_t vertices = 0;
   std::size_t cubes = 0;
   std::array<float, 8> v{};
   for (std::int64_t j = 0; j + 1 < g.n[1]; ++j) {
-    for (std::int64_t i = 0; i + 1 < g.n[0]; ++i) {
+    each_in_row(g, j, k, false, [&](std::int64_t i) {
       const unsigned mask = cube_mask(g, i, j, k, v);
-      if (mask == 0 || mask == 0xffu) continue;
+      if (mask == 0 || mask == 0xffu) return;
       ++cubes;
       vertices += static_cast<std::size_t>(std::popcount(crossed_tets(mask)));
-    }
+    });
   }
   return {vertices, cubes};
 }
 
 // One z layer of cubes, written at vertex v0 and crossed cube c0.
-void cube_layer(const Padded& g, std::int64_t k, std::uint32_t v0, std::size_t c0, UnmergedNet& out,
-                std::vector<std::uint8_t>& tets, std::vector<std::uint32_t>& cell_of) {
+template <typename G>
+void cube_layer(const G& g, std::int64_t k, std::uint32_t v0, std::size_t c0, UnmergedNet& out,
+                std::vector<std::uint8_t>& tets) {
   std::uint32_t vertex = v0;
   std::size_t cube = c0;
   std::array<float, 8> v{};
   for (std::int64_t j = 0; j + 1 < g.n[1]; ++j) {
-    for (std::int64_t i = 0; i + 1 < g.n[0]; ++i) {
+    each_in_row(g, j, k, false, [&](std::int64_t i) {
       const unsigned mask = cube_mask(g, i, j, k, v);
-      if (mask == 0 || mask == 0xffu) continue;
+      if (mask == 0 || mask == 0xffu) return;
       const auto in = [&](Index c) { return ((mask >> c) & 1u) != 0; };
       // Every crossed cube has a crossed cube edge, and every cube edge is
       // an edge of one of its tetrahedra: at least one vertex.
@@ -164,14 +194,67 @@ void cube_layer(const Padded& g, std::int64_t k, std::uint32_t v0, std::size_t c
         out.counts[vertex] = static_cast<std::uint8_t>(n);
         ++vertex;
       }
-      const std::uint64_t key = g.cell_key(i, j, k);
-      out.cubes[cube] = key;
+      out.cubes[cube] = g.cell_key(i, j, k);
       tets[cube] = static_cast<std::uint8_t>(crossed_tets(mask));
-      cell_of[key] = static_cast<std::uint32_t>(cube);
       ++cube;
-    }
+    });
   }
 }
+
+// Crossed cube by position: a directory of 16^3 blocks of the padded
+// grid's cubes, a block only where there are crossed cubes, so its memory
+// follows the crossings, not the grid (decision 0046; it was one 32-bit
+// entry per cube of the grid).
+class CubeIndex {
+ public:
+  static constexpr std::int64_t kSide = 16;
+
+  CubeIndex(const std::int64_t (&points)[3], const std::vector<std::uint64_t>& cubes) {
+    for (Index a = 0; a < 3; ++a) {
+      m_[a] = points[a] - 1;
+      d_[a] = (m_[a] + kSide - 1) / kSide;
+    }
+    dir_.assign(static_cast<std::size_t>(d_[0] * d_[1] * d_[2]), kNone);
+    std::uint32_t blocks = 0;
+    for (const std::uint64_t key : cubes) {
+      std::uint32_t& b = dir_[directory(key)];
+      if (b == kNone) b = blocks++;
+    }
+    cells_.assign(static_cast<std::size_t>(blocks) * kSide * kSide * kSide, kNone);
+    for (std::size_t c = 0; c < cubes.size(); ++c) {
+      const auto [i, j, k] = split(cubes[c]);
+      cells_[slot(dir_[directory(cubes[c])], i, j, k)] = static_cast<std::uint32_t>(c);
+    }
+  }
+
+  // The crossed cube at padded cube (i, j, k), or kNone.
+  [[nodiscard]] std::uint32_t find(std::int64_t i, std::int64_t j, std::int64_t k) const {
+    const std::uint32_t b =
+        dir_[static_cast<std::size_t>(((k / kSide) * d_[1] + j / kSide) * d_[0] + i / kSide)];
+    return b == kNone ? kNone : cells_[slot(b, i, j, k)];
+  }
+
+ private:
+  [[nodiscard]] std::array<std::int64_t, 3> split(std::uint64_t key) const {
+    const auto m0 = static_cast<std::uint64_t>(m_[0]);
+    const auto m1 = static_cast<std::uint64_t>(m_[1]);
+    return {static_cast<std::int64_t>(key % m0), static_cast<std::int64_t>((key / m0) % m1),
+            static_cast<std::int64_t>(key / (m0 * m1))};
+  }
+  [[nodiscard]] std::size_t directory(std::uint64_t key) const {
+    const auto [i, j, k] = split(key);
+    return static_cast<std::size_t>(((k / kSide) * d_[1] + j / kSide) * d_[0] + i / kSide);
+  }
+  static std::size_t slot(std::uint32_t block, std::int64_t i, std::int64_t j, std::int64_t k) {
+    return static_cast<std::size_t>(block) * kSide * kSide * kSide +
+           static_cast<std::size_t>(((k % kSide) * kSide + j % kSide) * kSide + i % kSide);
+  }
+
+  std::int64_t m_[3]{};
+  std::int64_t d_[3]{};
+  std::vector<std::uint32_t> dir_;
+  std::vector<std::uint32_t> cells_;
+};
 
 // The vertices' positions, sum / count, worked out when asked: the same
 // expression the serial code stores per vertex, so the same bits, without
@@ -197,8 +280,9 @@ struct CubeVertices {
 
 // The polygon round one crossed edge (the serial loop's lookups), into
 // `polygon`; false if it is incomplete (which can't happen) or too small.
-bool edge_polygon(const Padded& g, std::int64_t i, std::int64_t j, std::int64_t k, Index di,
-                  const std::vector<std::uint32_t>& cell_of, const CubeVertices& vertex_of,
+template <typename G>
+bool edge_polygon(const G& g, std::int64_t i, std::int64_t j, std::int64_t k, Index di,
+                  const CubeIndex& cell_of, const CubeVertices& vertex_of,
                   std::vector<std::uint32_t>& polygon) {
   const Vec3i p{i, j, k};
   polygon.clear();
@@ -208,7 +292,7 @@ bool edge_polygon(const Padded& g, std::int64_t i, std::int64_t j, std::int64_t 
     for (Index axis = 0; axis < 3; ++axis) {
       if (m[axis] < 0 || m[axis] + 1 >= g.n[axis]) ok = false;
     }
-    const std::uint32_t c = ok ? cell_of[g.cell_key(m[0], m[1], m[2])] : kNone;
+    const std::uint32_t c = ok ? cell_of.find(m[0], m[1], m[2]) : kNone;
     const std::uint32_t v = c == kNone ? kNone : vertex_of(c, t);
     if (v == kNone) break;  // can't happen
     polygon.push_back(v);
@@ -241,12 +325,13 @@ void fan_polygon(std::vector<std::uint32_t>& polygon, bool in0, const Centres& P
 
 // One z layer of grid points: with `out` null, how many triangles it
 // makes; else writes them there.
-std::size_t point_layer(const Padded& g, std::int64_t k, const std::vector<std::uint32_t>& cell_of,
+template <typename G>
+std::size_t point_layer(const G& g, std::int64_t k, const CubeIndex& cell_of,
                         const CubeVertices& vertex_of, const Centres& P, Triangle* out) {
   std::vector<std::uint32_t> polygon;
   std::size_t made = 0;
   for (std::int64_t j = 0; j < g.n[1]; ++j) {
-    for (std::int64_t i = 0; i < g.n[0]; ++i) {
+    each_in_row(g, j, k, true, [&](std::int64_t i) {
       const bool in0 = inside(g.at(i, j, k));
       for (Index di = 0; di < 7; ++di) {
         const Index d = kDirections[di];
@@ -257,7 +342,7 @@ std::size_t point_layer(const Padded& g, std::int64_t k, const std::vector<std::
         if (out != nullptr) fan_polygon(polygon, in0, P, out + made);
         made += polygon.size() - 2;
       }
-    }
+    });
   }
   return made;
 }
@@ -279,13 +364,9 @@ void each(eval::ThreadPool* pool, std::size_t n, const Task& task,
   }
 }
 
-}  // namespace
-
-UnmergedNet unmerged_net_cpu(const SampledField& samples, eval::ThreadPool* pool,
-                             const eval::CancellationToken* cancel) {
+template <typename G>
+UnmergedNet unmerged_net_on(const G& g, eval::ThreadPool* pool, const eval::CancellationToken* cancel) {
   UnmergedNet out;
-  if (samples.grid.size() == 0 || samples.values.size() != samples.grid.size()) return out;
-  const Padded g(samples);
   const auto cube_layers = static_cast<std::size_t>(g.n[2] - 1);
   const auto point_layers = static_cast<std::size_t>(g.n[2]);
 
@@ -307,14 +388,12 @@ UnmergedNet unmerged_net_cpu(const SampledField& samples, eval::ThreadPool* pool
   out.group_starts.resize(nc + 1);
   out.cubes.resize(nc);
   std::vector<std::uint8_t> tets(nc);
-  std::vector<std::uint32_t> cell_of(
-      static_cast<std::size_t>((g.n[0] - 1) * (g.n[1] - 1) * (g.n[2] - 1)), kNone);
   each(pool, cube_layers, [&](std::size_t k) {
-    cube_layer(g, static_cast<std::int64_t>(k), static_cast<std::uint32_t>(vertex_at[k]), cube_at[k], out, tets,
-               cell_of);
+    cube_layer(g, static_cast<std::int64_t>(k), static_cast<std::uint32_t>(vertex_at[k]), cube_at[k], out, tets);
   }, cancel);
   if (stopped(cancel)) return {};
   out.group_starts[nc] = static_cast<std::uint32_t>(nv);
+  const CubeIndex cell_of(g.n, out.cubes);
 
   // Polygons: each layer counted, then filled at its offset.
   const Centres positions{out.sums, out.counts};
@@ -331,6 +410,23 @@ UnmergedNet unmerged_net_cpu(const SampledField& samples, eval::ThreadPool* pool
   }, cancel);
   if (stopped(cancel)) return {};
   return out;
+}
+
+}  // namespace
+
+UnmergedNet unmerged_net_cpu(const SampledField& samples, eval::ThreadPool* pool,
+                             const eval::CancellationToken* cancel) {
+  if (samples.grid.size() == 0 || samples.values.size() != samples.grid.size()) return {};
+  return unmerged_net_on(Padded(samples), pool, cancel);
+}
+
+UnmergedNet unmerged_net(const TiledSamples& samples, eval::ThreadPool* pool,
+                         const eval::CancellationToken* cancel) {
+  if (stopped(cancel) || samples.empty() || samples.grid().size() == 0 ||
+      samples.values.size() != samples.layout->values) {
+    return {};
+  }
+  return unmerged_net_on(PaddedTiles(samples), pool, cancel);
 }
 
 UnmergedNet unmerged_net(const SampledField& samples, eval::ThreadPool* pool,
@@ -845,6 +941,12 @@ FieldMesh surface_nets(const SampledField& samples, eval::ThreadPool* pool,
   return merge_net(unmerged_net(samples, pool, cancel), samples.grid, pool, cancel);
 }
 
+FieldMesh surface_nets(const TiledSamples& samples, eval::ThreadPool* pool,
+                       const eval::CancellationToken* cancel) {
+  if (samples.empty()) return {};
+  return merge_net(unmerged_net(samples, pool, cancel), samples.grid(), pool, cancel);
+}
+
 mesh::Mesh to_mesh(const FieldMesh& field_mesh, const Id& volume) {
   mesh::Mesh m;
   m.positions.reserve(field_mesh.positions.size());
@@ -890,6 +992,32 @@ SampledField clip_to_boundary(const SampledField& samples, const TriangleDistanc
     }
   }
   return clip_to_boundary_cpu(samples, boundary, inset, pool, cancel);
+}
+
+TiledSamples clip_to_boundary(const TiledSamples& samples, const TriangleDistance& boundary,
+                              double inset, eval::ThreadPool* pool,
+                              const eval::CancellationToken* cancel) {
+  if (stopped(cancel) || samples.empty()) return {};
+  TiledSamples out = samples;
+  const TileLayout& l = *samples.layout;
+  std::vector<std::size_t> blocks;
+  for (std::size_t t = 0; t < l.state.size(); ++t) {
+    if (l.first[t] != TileLayout::kNoValues) blocks.push_back(t);
+  }
+  const auto block = [&](std::size_t b) {
+    if (stopped(cancel)) return;
+    each_evaluated(l, blocks[b], [&](std::uint32_t i, std::uint32_t j, std::uint32_t k, std::uint64_t at) {
+      float& v = out.values[at];
+      v = std::max(v, static_cast<float>(boundary.signed_distance(l.grid.point(i, j, k)) + inset));
+    });
+  };
+  if (pool != nullptr && pool->size() > 1) {
+    pool->run(blocks.size(), block);
+  } else {
+    for (std::size_t b = 0; b < blocks.size(); ++b) block(b);
+  }
+  if (stopped(cancel)) return {};
+  return out;
 }
 
 // --- volume contents -------------------------------------------------------------------
@@ -1646,17 +1774,18 @@ bool closed_manifold(const mesh::Mesh& m, eval::ThreadPool* pool) {
   return ok.load();
 }
 
-ContentsMesh mesh_contents(const SampledField& samples, const TriangleDistance& boundary,
-                           std::span<const mesh::Seam> seams, const core::SubjectRef& volume,
-                           eval::ThreadPool* pool, const eval::CancellationToken* cancel) {
+namespace {
+
+// Steps 3 and 4 and the final check, after the nets.
+ContentsMesh finish_contents(FieldMesh fm, double cell, const TriangleDistance& boundary,
+                             std::span<const mesh::Seam> seams, const core::SubjectRef& volume,
+                             eval::ThreadPool* pool, const eval::CancellationToken* cancel) {
   ContentsMesh out;
   const auto give_up = [&] {
     ContentsMesh c;
     c.cancelled = true;
     return c;
   };
-  FieldMesh fm = surface_nets(clip_to_boundary(samples, boundary, kContentsInset, pool, cancel), pool,
-                              cancel);
   if (stopped(cancel)) return give_up();
   if (fm.empty()) {
     out.diagnostics.add(Diagnostic::warning(
@@ -1667,7 +1796,7 @@ ContentsMesh mesh_contents(const SampledField& samples, const TriangleDistance& 
     return out;
   }
 
-  Builder builder(std::move(fm), boundary, samples.grid.cell, cancel);
+  Builder builder(std::move(fm), boundary, cell, cancel);
   for (const mesh::Seam& seam : seams) {
     if (stopped(cancel)) return give_up();
     if (const auto why = builder.stitch(seam)) {
@@ -1701,6 +1830,25 @@ ContentsMesh mesh_contents(const SampledField& samples, const TriangleDistance& 
         {volume}));
   }
   return out;
+}
+
+}  // namespace
+
+ContentsMesh mesh_contents(const SampledField& samples, const TriangleDistance& boundary,
+                           std::span<const mesh::Seam> seams, const core::SubjectRef& volume,
+                           eval::ThreadPool* pool, const eval::CancellationToken* cancel) {
+  FieldMesh fm = surface_nets(clip_to_boundary(samples, boundary, kContentsInset, pool, cancel), pool,
+                              cancel);
+  return finish_contents(std::move(fm), samples.grid.cell, boundary, seams, volume, pool, cancel);
+}
+
+ContentsMesh mesh_contents(const TiledSamples& samples, const TriangleDistance& boundary,
+                           std::span<const mesh::Seam> seams, const core::SubjectRef& volume,
+                           eval::ThreadPool* pool, const eval::CancellationToken* cancel) {
+  FieldMesh fm = surface_nets(clip_to_boundary(samples, boundary, kContentsInset, pool, cancel), pool,
+                              cancel);
+  return finish_contents(std::move(fm), samples.empty() ? 1.0 : samples.grid().cell, boundary, seams, volume,
+                         pool, cancel);
 }
 
 }  // namespace vs::proc

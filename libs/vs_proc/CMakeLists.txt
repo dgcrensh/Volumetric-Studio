@@ -28,6 +28,7 @@ vs_add_library(vs_proc
     src/nodes_infill.cpp
     src/nodes_mesh.cpp
     src/templates.cpp
+    src/tiles.cpp
     src/types.cpp
   # What the public headers include; the rest is private.
   PUBLIC_LINKS
@@ -62,6 +63,7 @@ vs_add_library_tests(vs_proc
     tests/test_module.cpp
     tests/test_nodes.cpp
     tests/test_templates.cpp
+    tests/test_tiles.cpp
     tests/test_infill.cpp
     tests/test_voronoi.cpp
     tests/test_frames.cpp

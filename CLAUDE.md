@@ -752,6 +752,20 @@ so they are registered. A new library must also be added to
   `boundary_faces_read()`, into `GraphInputs::boundary_faces`), so pass
   them wherever a graph's inputs are gathered
   (`proc.reference.boundary_face` otherwise).
+- **Sparse tiles** (T1 phase 1, decision 0046, `tiles.hpp`): the
+  generator samples one lattice over the boundary's box
+  (`lattice_covering()`, up to `kMaxLatticePoints`), but only in tiles of
+  16³ cubes that `classify_tiles()` can't prove one-sided from
+  `FieldExpr::bound()` and the boundary's distance (Outside, Inside,
+  Stored, Halo: lower faces a stored tile reads). `sample_tiles()`,
+  `clip_to_boundary()`, `unmerged_net()`, `surface_nets()` and
+  `mesh_contents()` take `TiledSamples` and give the dense grid's mesh bit
+  for bit (the CPU net is templated over `Padded` / `PaddedTiles`;
+  `test_tiles.cpp` compares). `kMaxGridSamples` counts stored values.
+  With a backend installed and three quarters of the lattice kept, the
+  generator goes dense through it (`from_dense()`), same results.
+  **A new field op needs a `bound()`** (or returns unbounded) and a case
+  in `test_tiles.cpp`'s random trees.
 - **Outputs**: the generator measures the mesh (`eval::measure_mesh()`)
   and fills `Published` outputs from `output.publish` nodes
   (`proc.output.unpublished` when missing).

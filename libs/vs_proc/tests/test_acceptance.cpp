@@ -47,21 +47,26 @@ TEST_CASE("Acceptance 1: a shelled boundary unioned with a sphere matches analyt
   const FieldContents* fc = field_contents(r);
   REQUIRE(fc != nullptr);
 
-  // The grid covers the boundary's box, 1 mm apart.
-  const SampledField& sf = fc->samples;
-  CHECK(sf.grid.origin == dvec3{0, 0, 0});
-  CHECK(sf.grid.cell == 1.0);
-  CHECK(sf.grid.nx == 41);
-  CHECK(sf.grid.ny == 31);
-  CHECK(sf.grid.nz == 21);
-  REQUIRE(sf.values.size() == 41u * 31u * 21u);
+  // The lattice covers the boundary's box, 1 mm apart; samples are taken
+  // where the clipped surface may be (decision 0046).
+  const TiledSamples& sf = fc->samples;
+  REQUIRE_FALSE(sf.empty());
+  const GridSpec& grid = sf.grid();
+  CHECK(grid.origin == dvec3{0, 0, 0});
+  CHECK(grid.cell == 1.0);
+  CHECK(grid.nx == 41);
+  CHECK(grid.ny == 31);
+  CHECK(grid.nz == 21);
+  CHECK(sf.layout->evaluated > 0);
+  CHECK(sf.layout->evaluated <= 41u * 31u * 21u);
 
   const dvec3 lo{0, 0, 0}, hi{40, 30, 20};
   std::size_t inside_shell = 0, inside_ball = 0;
-  for (std::uint32_t k = 0; k < sf.grid.nz; ++k) {
-    for (std::uint32_t j = 0; j < sf.grid.ny; ++j) {
-      for (std::uint32_t i = 0; i < sf.grid.nx; ++i) {
-        const dvec3 p = sf.grid.point(i, j, k);
+  for (std::uint32_t k = 0; k < grid.nz; ++k) {
+    for (std::uint32_t j = 0; j < grid.ny; ++j) {
+      for (std::uint32_t i = 0; i < grid.nx; ++i) {
+        if (!sf.has(i, j, k)) continue;
+        const dvec3 p = grid.point(i, j, k);
         const double expected = scenes::shell_and_ball_value(p, lo, hi, 2.0);
         REQUIRE_THAT(sf.at(i, j, k), WithinAbs(expected, 1e-5));
         if (sf.at(i, j, k) < 0) {

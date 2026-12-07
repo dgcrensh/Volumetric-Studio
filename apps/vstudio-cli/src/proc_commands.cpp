@@ -6,6 +6,7 @@
 #include <charconv>
 #include <chrono>
 #include <filesystem>
+#include <map>
 #include <optional>
 #include <fstream>
 #include <span>
@@ -196,8 +197,9 @@ int run_templates(std::span<const std::string_view> args, std::ostream& out, std
 
 int run_bench_gyroid(std::span<const std::string_view> args, std::ostream& out, std::ostream& err) {
   constexpr std::string_view kUsage =
-      "usage: vstudio-cli bench-gyroid [--size <mm>] [--cell <mm>] [--threads N] [--3mf <file>]\n";
+      "usage: vstudio-cli bench-gyroid [--size <mm>] [--cell <mm>] [--threads N] [--skin] [--3mf <file>]\n";
   double size = 100.0;
+  bool skin_only = false;
   double cell = 0.5;
   std::size_t threads = 0;
   std::optional<std::string_view> three_mf;
@@ -222,6 +224,8 @@ int run_bench_gyroid(std::span<const std::string_view> args, std::ostream& out, 
       threads = n;
     } else if (args[i] == "--3mf" && has_value) {
       three_mf = args[++i];
+    } else if (args[i] == "--skin") {
+      skin_only = true;
     } else {
       return err << kUsage, 2;
     }
@@ -244,7 +248,28 @@ int run_bench_gyroid(std::span<const std::string_view> args, std::ostream& out, 
                                   feature::FeatureRef{point("max", size)}};
   proc::TemplateOptions o;
   o.cell_size = cell;
-  v.contents = model::ProceduralContents{proc::to_json(*proc::make_template("gyroid_infill", o))};
+  if (skin_only) {
+    // Only the 1.2 mm skin, no infill: the surface is the box's sides, so
+    // most tiles are one-sided (decision 0046).
+    proc::Graph g;
+    const auto add = [&](std::string type, std::string name, std::map<std::string, proc::Setting, std::less<>> given) {
+      proc::Node n;
+      n.id = core::Id::derive(core::Id::derive(core::Id::null(), "vstudio.bench.skin"), name);
+      n.type = std::move(type);
+      n.name = std::move(name);
+      n.settings = std::move(given);
+      g.nodes.push_back(std::move(n));
+      return g.nodes.back().id;
+    };
+    const auto boundary = add("input.boundary", "Boundary", {});
+    const auto shell = add("field.shell", "Skin", {{"thickness", proc::Setting(1.2)}});
+    const auto output = add("output", "Contents", {{"cell_size", proc::Setting(cell)}});
+    g.link(boundary, "field", shell, "field");
+    g.link(shell, "field", output, "contents");
+    v.contents = model::ProceduralContents{proc::to_json(g)};
+  } else {
+    v.contents = model::ProceduralContents{proc::to_json(*proc::make_template("gyroid_infill", o))};
+  }
   v.outputs.push_back({core::Id::random(), "mass", model::OutputQuantity::Mass, 1.24});
   doc.volumes.push_back(v);
 
@@ -253,8 +278,8 @@ int run_bench_gyroid(std::span<const std::string_view> args, std::ostream& out, 
   eval::Engine engine(settings, eo);
   proc::install(engine);
   eval::ThreadPool pool(threads);
-  out << fmt::format("gyroid      {} mm cube, {} mm grid, wall 1.2, cell 8, sheet 0.8, {} threads\n",
-                     size, cell, pool.size());
+  out << fmt::format("{}      {} mm cube, {} mm grid, wall 1.2{}, {} threads\n", skin_only ? "skin  " : "gyroid",
+                     size, cell, skin_only ? "" : ", cell 8, sheet 0.8", pool.size());
 
   // The stages one by one, as the generator runs them. Each stage's
   // results are dropped when the next no longer needs them, and all of
@@ -278,24 +303,38 @@ int run_bench_gyroid(std::span<const std::string_view> args, std::ostream& out, 
     t = std::chrono::steady_clock::now();
     const auto graph = proc::graph_from_json(std::get<model::ProceduralContents>(v.contents).graph);
     const proc::GraphEvaluation ev = proc::evaluate_graph(*graph, *inputs);
-    auto grid = proc::grid_covering(inputs->bounds, ev.cell_size);
+    auto grid = proc::lattice_covering(inputs->bounds, ev.cell_size);
     if (!ev.ok() || !grid) {
       err << "vstudio-cli: the graph didn't evaluate\n";
       return 1;
     }
-    proc::SampledField samples = proc::sample(**ev.contents, *grid, &pool);
-    out << fmt::format("  sample        {:9.1f} ms  ({} x {} x {} = {} samples{})\n", ms_since(t),
-                       grid->nx, grid->ny, grid->nz, grid->size(), stage_end());
+    proc::TileOptions tiling;
+    tiling.boundary = inputs->boundary.get();
+    tiling.inset = proc::kContentsInset;
+    auto classified = proc::classify_tiles(**ev.contents, *grid, tiling, &pool);
+    if (!classified) {
+      err << classified.error().to_string() << "\n";
+      return 1;
+    }
+    const proc::TileLayout& tiles = **classified;
+    out << fmt::format("  tiles         {:9.1f} ms  ({} x {} x {} = {} samples; {} of {} tiles stored, {} "
+                       "values{})\n",
+                       ms_since(t), grid->nx, grid->ny, grid->nz, grid->size(), tiles.stored_tiles,
+                       tiles.state.size(), tiles.values, stage_end());
+    t = std::chrono::steady_clock::now();
+    proc::TiledSamples samples = proc::sample_tiles(**ev.contents, std::move(classified).value(), &pool);
+    out << fmt::format("  sample        {:9.1f} ms  ({} evaluated{})\n", ms_since(t),
+                       samples.layout->evaluated, stage_end());
     t = std::chrono::steady_clock::now();
     {
-      proc::SampledField clipped =
+      proc::TiledSamples clipped =
           proc::clip_to_boundary(samples, *inputs->boundary, proc::kContentsInset, &pool);
       out << fmt::format("  clip          {:9.1f} ms{}\n", ms_since(t), stage_end());
       t = std::chrono::steady_clock::now();
       proc::UnmergedNet unmerged = proc::unmerged_net(clipped, &pool);
       out << fmt::format("  unmerged net  {:9.1f} ms  ({} triangles, {} vertices, {} cubes{})\n", ms_since(t),
                          unmerged.triangles.size(), unmerged.sums.size(), unmerged.cubes.size(), stage_end());
-      const proc::GridSpec net_grid = clipped.grid;
+      const proc::GridSpec net_grid = clipped.grid();
       clipped = {};
       t = std::chrono::steady_clock::now();
       const proc::FieldMesh nets = proc::merge_net(std::move(unmerged), net_grid, &pool);
