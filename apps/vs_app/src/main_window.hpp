@@ -253,7 +253,8 @@ class MainWindow : public QMainWindow {
   FeatureDialog* edit_feature(const Id& volume, const Id& feature);
   // Sketch mode for a new sketch on `plane` in the tree being edited, or
   // for an existing sketch feature.
-  SketchMode* new_sketch(const feature::PlaneRef& plane, const std::string& name = {});
+  SketchMode* new_sketch(const feature::PlaneRef& plane, const std::string& name = {},
+                         const feature::FaceSpot& spot = {});
   SketchMode* edit_sketch(const Id& volume, const Id& feature);
   [[nodiscard]] SketchMode* sketch_mode() const { return sketch_mode_; }
   // S1: Insert > SVG in sketch mode. Asks for a file when `path` is empty,
@@ -266,6 +267,9 @@ class MainWindow : public QMainWindow {
   // sketch's selected curves (null when none is selected or no sketch is
   // open); it previews on the sketch until OK or Cancel.
   OffsetDialog* offset_curves();
+  // Decision 0044: Thicken, the same dialog for an offset held by
+  // constraints with its open ends closed (OffsetDialog::linked()).
+  OffsetDialog* thicken_curves();
   [[nodiscard]] OffsetDialog* offset_dialog() const;
   // The dock holding the open sketch's status and constraint list (U1).
   [[nodiscard]] QDockWidget& sketch_dock() { return *sketch_dock_; }
@@ -430,6 +434,7 @@ class MainWindow : public QMainWindow {
   bool eventFilter(QObject* watched, QEvent* event) override;
 
  private:
+  OffsetDialog* open_offset(bool linked);
   void build_menus();
   // U1: the tool actions and the context bar, with the configuration box
   // and Regenerate on its top row.

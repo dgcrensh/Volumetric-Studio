@@ -151,16 +151,32 @@ TEST_CASE("A Bezier pocket's wall faces into the pocket", "[feature][bezier]") {
   CHECK(parts::volume(r.body) < drilled);
 }
 
-TEST_CASE("A sketch can't sit on a Bezier's side", "[feature][bezier]") {
+TEST_CASE("A sketch sits on a Bezier's side, touching it", "[feature][bezier][curved]") {
   auto b = dee_body();
   Sketch s;
   s.add_circle(dvec2{0, 0}, 1);
   const Id on_side = b.tree.add(SketchFeature{s, FaceRef{b.body, side(b.d.curve)}});
-  const auto r = rebuild(b.tree, kSettings);
+  const auto r = rebuilt(b.tree);
   const auto* f = r.find(on_side);
   REQUIRE(f != nullptr);
-  REQUIRE_FALSE(f->ok());
-  CHECK(f->diagnostics[0].code == "feature.reference.wrong_kind");
+  REQUIRE(f->plane);
+  // Half way along the curve and up the side: the bulge's tip, facing +x.
+  CHECK(f->plane->origin.x == Approx(30));
+  CHECK(f->plane->origin.z == Approx(5));
+  CHECK(f->plane->normal().x == Approx(1));
+
+  // A pattern's copy carries its face along.
+  LinearPatternFeature lp;
+  lp.features = {b.body};
+  lp.direction = PrincipalAxis::Y;
+  lp.count = Param::of(2);
+  lp.spacing = Param::of(60);
+  const Id pattern = b.tree.add(lp);
+  const Id on_copy =
+      b.tree.add(SketchFeature{s, FaceRef{pattern, "1:" + b.body.to_string() + ":" + side(b.d.curve)}});
+  const auto r2 = rebuilt(b.tree);
+  REQUIRE(r2.find(on_copy)->plane);
+  CHECK(r2.find(on_copy)->plane->origin.y == Approx(f->plane->origin.y + 60));
 }
 
 TEST_CASE("Pattern copies of a Bezier's side are found again", "[feature][bezier][pattern]") {

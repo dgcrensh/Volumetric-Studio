@@ -85,6 +85,8 @@ class FeatureDialog : public EditDialog {
     QPushButton* button = nullptr;
   };
   void build();
+  // A sketch's spot fields are enabled only on a curved face (0043).
+  void update_spot();
   // Lists a fillet's or chamfer's edges, touching no other field (so a
   // number being typed survives adding an edge).
   void show_edges();

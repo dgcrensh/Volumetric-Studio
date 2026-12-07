@@ -649,6 +649,16 @@ core::Result<sketch::SketchOffset> SketchMode::preview_offset(const std::vector<
   return added;
 }
 
+core::Result<sketch::LinkedOffset> SketchMode::preview_linked_offset(
+    const std::vector<Id>& curves, const sketch::LinkedOffsetOptions& options) {
+  if (offset_previewing_) editor_->undo_and_forget();
+  auto added = editor_->offset_linked(curves, options);
+  offset_previewing_ = added.ok();
+  refresh();
+  emit view_->edited();
+  return added;
+}
+
 void SketchMode::keep_offset() { offset_previewing_ = false; }
 
 void SketchMode::drop_offset() {

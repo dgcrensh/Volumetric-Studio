@@ -273,6 +273,8 @@ class ReferenceCollector {
 
   void visit(const SketchFeature& f) {
     plane(f.plane);
+    param(f.spot.u);
+    param(f.spot.v);
     for (const auto& c : f.sketch.constraints()) {
       if (c.dimension) expression(c.dimension->expression);
     }

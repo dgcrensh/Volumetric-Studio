@@ -92,6 +92,8 @@ enum class Icon {
   ImportSvg,
   // Decision 0041
   Offset,
+  // Decision 0044
+  Thicken,
 };
 
 inline constexpr double kIconGrid = 24.0;

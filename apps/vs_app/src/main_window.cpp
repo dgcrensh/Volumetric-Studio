@@ -1703,7 +1703,8 @@ FeatureDialog* MainWindow::insert_feature(feature::FeatureKind kind) {
     // OK picks the plane, then sketch mode draws the sketch.
     start_dialog(d, {}, [this, d] {
       const feature::Feature chosen = d->feature();
-      new_sketch(chosen.as<feature::SketchFeature>()->plane, chosen.name);
+      const auto* chosen_sketch = chosen.as<feature::SketchFeature>();
+      new_sketch(chosen_sketch->plane, chosen.name, chosen_sketch->spot);
       return true;
     });
     return d;
@@ -2274,7 +2275,8 @@ void MainWindow::clear_node_preview() {
 
 // --- sketch mode --------------------------------------------------------------------------------
 
-SketchMode* MainWindow::new_sketch(const feature::PlaneRef& plane, const std::string& name) {
+SketchMode* MainWindow::new_sketch(const feature::PlaneRef& plane, const std::string& name,
+                                   const feature::FaceSpot& spot) {
   const auto* tree = tree_of(history_.project().document, editing_volume_);
   if (tree == nullptr) return nullptr;
   std::size_t n = 1;
@@ -2282,7 +2284,7 @@ SketchMode* MainWindow::new_sketch(const feature::PlaneRef& plane, const std::st
   sketch::Sketch sk(Id::random(), name.empty() ? fmt::format("Sketch {}", n) : name);
   feature::Feature f;
   f.id = sk.id();
-  f.definition = feature::SketchFeature{std::move(sk), plane};
+  f.definition = feature::SketchFeature{std::move(sk), plane, spot};
   return open_sketch_mode(editing_volume_, std::move(f), true);
 }
 
@@ -3042,6 +3044,7 @@ void MainWindow::run_tool(ToolId id) {
     case ToolId::SketchBezier: sketch_tool(SketchTool::Bezier); break;
     case ToolId::ImportSvg: import_svg(); break;
     case ToolId::OffsetCurves: offset_curves(); break;
+    case ToolId::ThickenCurves: thicken_curves(); break;
     case ToolId::Construction:
       if (sketch_mode_ != nullptr) sketch_mode_->toggle_construction();
       break;
@@ -3117,7 +3120,11 @@ SvgImportDialog* MainWindow::import_svg(QString path) {
 
 OffsetDialog* MainWindow::offset_dialog() const { return offset_dialog_.data(); }
 
-OffsetDialog* MainWindow::offset_curves() {
+OffsetDialog* MainWindow::offset_curves() { return open_offset(false); }
+
+OffsetDialog* MainWindow::thicken_curves() { return open_offset(true); }
+
+OffsetDialog* MainWindow::open_offset(bool linked) {
   if (sketch_mode_ == nullptr) return nullptr;
   if (offset_dialog_) offset_dialog_->reject();  // one offset at a time
   SketchMode* mode = sketch_mode_;
@@ -3127,20 +3134,27 @@ OffsetDialog* MainWindow::offset_curves() {
   const auto chosen = std::make_shared<const std::vector<Id>>(mode->editor().offset_targets(picked, false));
   const auto chains = std::make_shared<const std::vector<Id>>(mode->editor().offset_targets(picked, true));
   if (chosen->empty()) {
-    status_label_->setText(tr("Select the curves to offset first."));
+    status_label_->setText(linked ? tr("Select the curves to thicken first.")
+                                  : tr("Select the curves to offset first."));
     return nullptr;
   }
-  auto* d = new OffsetDialog(mode);
+  auto* d = new OffsetDialog(mode, linked);
   d->setAttribute(Qt::WA_DeleteOnClose);
   offset_dialog_ = d;
   const auto preview = [d, mode, chosen, chains] {
     const auto& curves = d->whole_chains() ? *chains : *chosen;
-    const auto added = mode->preview_offset(curves, d->options());
-    if (added) {
-      d->set_message(describe_offset(*added, curves.size()), false);
+    const auto show = [&](const auto& added) {
+      if (added) {
+        d->set_message(describe_offset(*added, curves.size()), false);
+      } else {
+        mode->drop_offset();
+        d->set_message(qstr(added.error().message));
+      }
+    };
+    if (d->linked()) {
+      show(mode->preview_linked_offset(curves, d->linked_options()));
     } else {
-      mode->drop_offset();
-      d->set_message(qstr(added.error().message));
+      show(mode->preview_offset(curves, d->options()));
     }
   };
   connect(d, &EditDialog::changed, this, preview);

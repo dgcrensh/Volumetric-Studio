@@ -119,3 +119,65 @@ TEST_CASE("Offset previews on the sketch and keeps one step", "[app][gui][offset
     CHECK(w.sketch_mode() == nullptr);
   }
 }
+
+TEST_CASE("Thicken closes a curve into a held wall in one step", "[app][gui][offset]") {
+  app::MainWindow w;
+  w.show();
+  w.new_project("Thicken");
+  settle(w);
+  app::SketchMode* mode = w.new_sketch(feature::PrincipalPlane::XY, "Section");
+  REQUIRE(mode != nullptr);
+  CHECK(app::shows_in(app::ToolId::ThickenCurves, app::Context::Sketch));
+
+  // An open polyline: up, then out.
+  mode->set_tool(app::SketchTool::Line);
+  auto& ed = mode->editor();
+  ed.click({10, 0});
+  REQUIRE(!ed.click({10, 30}).empty());
+  REQUIRE(!ed.click({30, 40}).empty());
+  mode->set_tool(app::SketchTool::Select);
+  mode->refresh();
+  std::vector<Id> lines;
+  for (const auto& e : ed.sketch().entities())
+    if (e.kind() == sketch::EntityKind::Line) lines.push_back(e.id);
+  REQUIRE(lines.size() == 2);
+
+  mode->view().set_selection({});
+  CHECK_FALSE(w.tool_action(app::ToolId::ThickenCurves).isEnabled());
+  CHECK(w.thicken_curves() == nullptr);
+  mode->view().set_selection({lines[0]});
+  CHECK(w.tool_action(app::ToolId::ThickenCurves).isEnabled());
+  const sketch::Sketch before = ed.sketch();
+
+  app::OffsetDialog* d = w.thicken_curves();
+  REQUIRE(d != nullptr);
+  CHECK(d->linked());
+  CHECK(d->windowTitle() == "Thicken");
+  REQUIRE(d->close_ends() != nullptr);
+  CHECK(mode->offset_previewing());
+  // Two offsets and two caps.
+  CHECK(count(ed.sketch(), sketch::EntityKind::Line) == 6);
+  // Without closing the ends the caps are construction: the wall is open.
+  d->close_ends()->setChecked(false);
+  CHECK(mode->offset_previewing());
+  auto open = sketch::extract_profiles(ed.sketch(), w.session().settings());
+  REQUIRE_FALSE(open.ok());
+  CHECK(open.error().code == "sketch.profile.open");
+  d->close_ends()->setChecked(true);
+  d->side().setCurrentIndex(1);
+  d->distance().setValue(2.5);
+  d->commit();
+  CHECK(w.offset_dialog() == nullptr);
+  CHECK_FALSE(mode->offset_previewing());
+  auto profiles = sketch::extract_profiles(ed.sketch(), w.session().settings());
+  REQUIRE(profiles.ok());
+  CHECK(profiles->size() == 1);
+  CHECK(ed.sketch().constraints().size() > before.constraints().size());
+  REQUIRE(ed.undo());
+  CHECK(ed.sketch() == before);
+  ed.redo();
+  mode->refresh();
+  mode->finish(true);
+  settle(w);
+  CHECK(w.sketch_mode() == nullptr);
+}

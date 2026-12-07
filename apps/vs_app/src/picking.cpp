@@ -1,6 +1,7 @@
 #include "picking.hpp"
 
 #include <cmath>
+#include <limits>
 #include <variant>
 
 #include "vs/model/hierarchy.hpp"
@@ -30,6 +31,7 @@ std::optional<NamedSurface> from_named(const feature::NamedFace& f) {
   s.plane = f.plane;
   s.cylinder = f.cylinder;
   s.samples = f.samples;
+  s.source = f.source.face;
   return s;
 }
 
@@ -187,6 +189,19 @@ std::optional<NamedSurface> face_surface(const kernel::Face& face) {
   return std::nullopt;
 }
 
+std::optional<feature::FaceSpot> spot_on(const eval::Evaluation& evaluation, const Id& tree_volume,
+                                         const feature::FaceRef& ref, const core::dvec3& point) {
+  const auto named = named_surface(evaluation, tree_volume, ref);
+  if (!named || named->source.is_empty()) return std::nullopt;
+  // The point is on the drawn triangles, a deflection off the surface: any
+  // distance will do, since the face is already known to be this one.
+  const auto uv = kernel::face_spot_at(named->source, point, std::numeric_limits<double>::max());
+  if (!uv) return std::nullopt;
+  // Rounded to a ten-thousandth, so the spot reads cleanly in the dialog.
+  auto round = [](double x) { return std::round(x * 1e4) / 1e4; };
+  return feature::FaceSpot{feature::Param::of(round(uv->first)), feature::Param::of(round(uv->second))};
+}
+
 PickResolution resolve_pick(const Scene& scene, const eval::Evaluation& evaluation, const Id& tree_volume,
                             const ReferenceChoices& choices, const PickedPart& part) {
   PickResolution out;
@@ -210,6 +225,10 @@ PickResolution resolve_pick(const Scene& scene, const eval::Evaluation& evaluati
       const feature::PlaneRef plane = named->ref;
       for (const auto& c : choices.planes) {
         if (c.ref == plane) out.plane = plane;
+      }
+      if (!out.plane && choices.is_tangent(plane)) {
+        out.tangent = plane;
+        if (part.point) out.spot = spot_on(evaluation, tree_volume, named->ref, *part.point);
       }
     }
     return out;

@@ -38,7 +38,7 @@ namespace vs::app {
 QString qstr(std::string_view s);
 std::string sstr(const QString& s);
 
-enum class ParamUnit { Length, Angle, Count };
+enum class ParamUnit { Length, Angle, Count, Fraction };  // Fraction: 0 to 1
 
 // The text a Param is shown as, and back (nullopt when it doesn't parse).
 QString param_text(const feature::Param& param, ParamUnit unit);

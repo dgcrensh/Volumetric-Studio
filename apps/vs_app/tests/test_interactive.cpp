@@ -405,3 +405,66 @@ TEST_CASE("CAD habits on generated contents get the right action", "[app][guidan
   lonely.connections.clear();
   CHECK(action(lonely, bosses, H::Mate) == A::AddConnection);
 }
+
+TEST_CASE("A revolve's curved side is offered to sketches and a pick places the spot",
+          "[app][picking][curved]") {
+  // The bracket plus a tube in the layout, away from it: a 10 x 40 ring
+  // section turned about a construction line at x = 300.
+  model::Project project = samples::load("bracket.vsproj");
+  sketch::Sketch s(Id::random(), "Ring");
+  const Id axis_line = s.add_line(core::dvec2{300, -10}, core::dvec2{300, 50}, true);
+  const Id a = s.add_point({310, 0});
+  const Id b = s.add_point({320, 0});
+  const Id c = s.add_point({320, 40});
+  const Id d = s.add_point({310, 40});
+  s.add_line(a, b);
+  const Id outer = s.add_line(b, c);
+  s.add_line(c, d);
+  s.add_line(d, a);
+  auto& layout = project.document.layout;
+  const Id sk = layout.add(feature::SketchFeature{s, feature::PrincipalPlane::XY});
+  feature::RevolveFeature rv;
+  rv.sketch = sk;
+  rv.axis = feature::SketchEntityRef{sk, axis_line};
+  const Id tube = layout.add(rv);
+  REQUIRE_FALSE(model::check(project.document).has_errors());
+
+  const auto ev = samples::evaluate(project);
+  const auto scene = app::build_scene(ev, core::ProductSettings::defaults());
+  const auto choices = app::reference_choices(ev, Id{});
+  const feature::FaceRef side{tube, "side:" + outer.to_string()};
+  CHECK(choices.is_tangent(side));
+  CHECK_FALSE(choices.label_of(feature::PlaneRef{side}).empty());
+  const auto planes = choices.sketch_planes();
+  CHECK(planes.size() == choices.planes.size() + choices.tangent_planes.size());
+
+  const auto* item = scene.find(tube, app::ItemRole::LayoutSolid);
+  REQUIRE(item != nullptr);
+  bool placed = false;
+  for (std::size_t f = 0; f < item->mesh.faces.size() && !placed; ++f) {
+    const auto& part = item->mesh.faces[f];
+    if (part.count == 0) continue;
+    // The first triangle's centre, as the viewport's ray would hit it.
+    core::dvec3 hit{};
+    for (int k = 0; k < 3; ++k) {
+      const auto& p = item->mesh.positions[item->mesh.indices[part.first * 3 + static_cast<std::uint32_t>(k)]];
+      hit = hit + core::dvec3{p.x, p.y, p.z} * (1.0 / 3.0);
+    }
+    const auto r = app::resolve_pick(scene, ev, Id{}, choices,
+                                     {tube, app::ItemRole::LayoutSolid, app::PickedPart::Kind::Face, f, hit});
+    if (!r.face || *r.face != side) continue;
+    placed = true;
+    CHECK_FALSE(r.plane);
+    REQUIRE(r.tangent);
+    CHECK(*r.tangent == feature::PlaneRef{side});
+    REQUIRE(r.spot);
+    const auto surface = app::named_surface(ev, Id{}, side);
+    REQUIRE(surface);
+    const auto frame = kernel::face_frame_at(surface->source, r.spot->u.value, r.spot->v.value);
+    REQUIRE(frame);
+    // On the wall where the pick hit (within the display's deflection and
+    // the spot's rounding).
+    CHECK(length(frame->point - hit) < 0.5);
+  }
+  CHECK(placed);
+}

@@ -234,7 +234,10 @@ TEST_CASE("revolves: full, partial and cut", "[feature][revolve]") {
   const Id rev = b.tree.add(full);
   auto r = rebuilt(b.tree);
   CHECK(parts::volume(r.body) == Approx(kPi * 100 * 20).epsilon(1e-9));
-  CHECK(r.find(rev)->faces.empty());
+  // No flat ends on a full turn: only the sides the rectangle's lines made
+  // (the one on the axis makes none).
+  for (const auto& f : r.find(rev)->faces) CHECK(f.name.starts_with("side:"));
+  CHECK(r.find(rev)->faces.size() == 3);
 
   // A quarter turn, driven by a variable.
   REQUIRE(b.tree.variables().add("sweep", "90 deg").ok());
