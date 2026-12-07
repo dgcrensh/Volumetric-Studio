@@ -12,3 +12,6 @@
 *.stl -text
 *.3mf binary
 *.obj -text
+
+# Patches must apply on any platform.
+*.patch text eol=lf
