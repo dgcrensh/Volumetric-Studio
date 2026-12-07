@@ -20,6 +20,7 @@ vs_add_library_tests(vs_validate
   SOURCES
     tests/fixtures.cpp
     tests/test_containment.cpp
+    tests/test_containment_lean.cpp
     tests/test_curved.cpp
     tests/test_design_rules.cpp
     tests/test_nested.cpp

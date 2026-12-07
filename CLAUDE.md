@@ -490,7 +490,8 @@ so they are registered. A new library must also be added to
   convex fast path (one lump, planar faces), otherwise octree cells
   certified by distance and the rest classified in chunks through an
   optional parallel-for, each worker with its own boundary copy and
-  classifier.
+  classifier. Samples (vertices, then centroids) are worked out from the mesh
+  when read, never stored (L1c, decision 0045).
 - **Routing** (`registry.hpp`): every `validate.*` code is registered with
   its severity and target; `route()` sends any diagnostic to exactly one of
   layout, connection surface, feature (with the volume, inside contents),
@@ -704,7 +705,11 @@ so they are registered. A new library must also be added to
   `kContentsInset` inside the boundary, meshes it, replaces each joining
   seam's patch with the seam's triangles stitched to the rim (or warns
   `proc.mesh.seam_uncovered`), then moves vertices inward until every
-  vertex and centroid is contained. `convert.field_to_mesh` (with its
+  vertex and centroid is contained. Memory (L1c, decision 0045): the
+  clipped samples are freed before the merge, the `Builder` keeps seam ids
+  only for vertices stitching appends, measures `contain()` in fixed
+  pieces without per-element arrays, and is consumed by `finish()` before
+  `closed_manifold()`. `convert.field_to_mesh` (with its
   `samples` cost) and `convert.mesh_to_field` convert inside graphs.
   `mesh::combine()` takes generated meshes from the engine. Decision 0011.
   Every meshing stage takes an optional `CancellationToken*` and returns
