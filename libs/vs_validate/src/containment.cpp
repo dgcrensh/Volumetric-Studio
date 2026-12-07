@@ -113,6 +113,14 @@ struct Sample {
   double slack;
 };
 
+// Every vertex, then every triangle's centroid, worked out when asked.
+struct Samples {
+  const MeshView& mesh;
+  [[nodiscard]] std::size_t size() const { return mesh.positions.size() + mesh.indices.size() / 3; }
+  Sample operator[](std::size_t i) const;
+  [[nodiscard]] dvec3 point(std::size_t i) const;  // operator[](i).p, without the slack
+};
+
 // Points the octree leaves to the classifier, in sample order.
 constexpr std::size_t kLeafSamples = 48;
 constexpr int kMaxDepth = 16;
@@ -126,7 +134,7 @@ constexpr std::size_t kChunk = 2048;
 class Certifier {
  public:
   Certifier(const kernel::Solid& boundary, const core::ProductSettings& settings,
-            const std::vector<Sample>& samples)
+            const Samples& samples)
       : classifier_(boundary, settings), faces_(kernel::faces(boundary)), samples_(samples) {}
 
   void run(std::vector<std::uint32_t> group, int depth, std::vector<std::uint32_t>& pending) {
@@ -135,7 +143,7 @@ class Certifier {
       return;
     }
     dbox3 box = dbox3::empty();
-    for (const auto i : group) box.expand(samples_[i].p);
+    for (const auto i : group) box.expand(samples_.point(i));
     const dvec3 c = (box.min + box.max) * 0.5;
     const double r = 0.5 * length(box.max - box.min);
     if (classifier_.classify(c) == kernel::PointClass::Inside) {
@@ -156,7 +164,7 @@ class Certifier {
     }
     std::array<std::vector<std::uint32_t>, 8> children;
     for (const auto i : group) {
-      const dvec3& p = samples_[i].p;
+      const dvec3 p = samples_.point(i);
       const std::size_t k = (p.x > c.x ? 1u : 0u) | (p.y > c.y ? 2u : 0u) | (p.z > c.z ? 4u : 0u);
       children[k].push_back(i);
     }
@@ -176,7 +184,7 @@ class Certifier {
  private:
   kernel::SolidClassifier classifier_;
   std::vector<kernel::Face> faces_;
-  const std::vector<Sample>& samples_;
+  const Samples& samples_;
   bool failed_ = false;
 };
 
@@ -250,6 +258,28 @@ struct ChunkResult {
 
 }  // namespace
 
+Sample Samples::operator[](std::size_t i) const {
+  if (i < mesh.positions.size()) {
+    const dvec3 p = core::to_fp64(mesh.positions[i]);
+    return {p, fp32_slack(p)};
+  }
+  const std::size_t t = 3 * (i - mesh.positions.size());
+  const dvec3 a = core::to_fp64(mesh.positions[mesh.indices[t]]);
+  const dvec3 b = core::to_fp64(mesh.positions[mesh.indices[t + 1]]);
+  const dvec3 c = core::to_fp64(mesh.positions[mesh.indices[t + 2]]);
+  const double extra = mesh.centroid_slack.empty() ? 0.0 : mesh.centroid_slack[t / 3];
+  return {(a + b + c) / 3.0, std::max({fp32_slack(a), fp32_slack(b), fp32_slack(c)}) + extra};
+}
+
+dvec3 Samples::point(std::size_t i) const {
+  if (i < mesh.positions.size()) return core::to_fp64(mesh.positions[i]);
+  const std::size_t t = 3 * (i - mesh.positions.size());
+  return (core::to_fp64(mesh.positions[mesh.indices[t]]) +
+          core::to_fp64(mesh.positions[mesh.indices[t + 1]]) +
+          core::to_fp64(mesh.positions[mesh.indices[t + 2]])) /
+         3.0;
+}
+
 ContainmentResult check_containment(const kernel::Solid& boundary, const MeshView& mesh,
                                     const core::SubjectRef& volume,
                                     const core::ProductSettings& settings,
@@ -284,21 +314,7 @@ ContainmentResult check_containment(const kernel::Solid& boundary, const MeshVie
     }
   }
 
-  // Every vertex, then every triangle's centroid.
-  std::vector<Sample> samples;
-  samples.reserve(mesh.positions.size() + mesh.indices.size() / 3);
-  for (const auto& v : mesh.positions) {
-    const dvec3 p = core::to_fp64(v);
-    samples.push_back({p, fp32_slack(p)});
-  }
-  for (std::size_t t = 0; t + 2 < mesh.indices.size(); t += 3) {
-    const dvec3 a = core::to_fp64(mesh.positions[mesh.indices[t]]);
-    const dvec3 b = core::to_fp64(mesh.positions[mesh.indices[t + 1]]);
-    const dvec3 c = core::to_fp64(mesh.positions[mesh.indices[t + 2]]);
-    const double extra = mesh.centroid_slack.empty() ? 0.0 : mesh.centroid_slack[t / 3];
-    samples.push_back(
-        {(a + b + c) / 3.0, std::max({fp32_slack(a), fp32_slack(b), fp32_slack(c)}) + extra});
-  }
+  const Samples samples{mesh};
 
   const double tol = settings.linear_tolerance_mm;
   const dbox3 box = kernel::bounding_box(boundary);
@@ -308,8 +324,9 @@ ContainmentResult check_containment(const kernel::Solid& boundary, const MeshVie
   if (const auto planes = convex_planes(boundary, tol)) {
     // Behind every plane: inside. Anything else goes to the classifier.
     for (std::uint32_t i = 0; i < samples.size(); ++i) {
+      const dvec3 sp = samples.point(i);
       for (const auto& pl : *planes) {
-        if (dot(samples[i].p - pl.origin, pl.normal) > 0.0) {
+        if (dot(sp - pl.origin, pl.normal) > 0.0) {
           pending.push_back(i);
           break;
         }
@@ -340,7 +357,7 @@ ContainmentResult check_containment(const kernel::Solid& boundary, const MeshVie
     }
     const std::size_t end = std::min(pending.size(), (k + 1) * kChunk);
     for (std::size_t j = k * kChunk; j < end && !out.failed; ++j) {
-      const Sample& s = samples[pending[j]];
+      const Sample s = samples[pending[j]];
       const bool surely_out = !box.contains(s.p, tol + s.slack);
       if (!surely_out && (*worker)->classifier.classify(s.p) != kernel::PointClass::Outside) {
         continue;

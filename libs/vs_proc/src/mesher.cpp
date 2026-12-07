@@ -435,7 +435,11 @@ UnmergedNet unmerged_net(const SampledField& samples, eval::ThreadPool* pool,
   if (samples.grid.size() != 0 && samples.values.size() == samples.grid.size()) {
     if (const auto backend = meshing_backend()) {
       UnmergedNet net;
-      if (backend->unmerged_net(samples, net)) return stopped(cancel) ? UnmergedNet{} : net;
+      if (backend->unmerged_net(samples, net)) {
+        // Not a conditional expression: with an lvalue arm it would copy the net.
+        if (stopped(cancel)) return {};
+        return net;
+      }
     }
   }
   return unmerged_net_cpu(samples, pool, cancel);
@@ -988,7 +992,8 @@ SampledField clip_to_boundary(const SampledField& samples, const TriangleDistanc
     SampledField out;
     out.grid = samples.grid;
     if (backend->clip(samples, boundary, inset, out.values) && out.values.size() == samples.grid.size()) {
-      return stopped(cancel) ? SampledField{} : out;
+      if (stopped(cancel)) return {};
+      return out;
     }
   }
   return clip_to_boundary_cpu(samples, boundary, inset, pool, cancel);
@@ -1084,7 +1089,7 @@ class Builder {
           const eval::CancellationToken* cancel = nullptr)
       : boundary_(boundary), cell_(cell), cancel_(cancel) {
     positions_ = std::move(fm.positions);
-    seam_ids_.assign(positions_.size(), Id::null());
+    field_vertices_ = positions_.size();
     triangles_ = std::move(fm.triangles);
     state_.assign(triangles_.size(), State::Field);
   }
@@ -1524,22 +1529,7 @@ class Builder {
   std::size_t contain(double inset, eval::ThreadPool* pool) {
     const std::size_t nv = positions_.size();
     const std::size_t nt = triangles_.size();
-    // Live triangles round each vertex.
-    std::vector<std::uint32_t> first(nv + 1, 0);
-    for (std::size_t t = 0; t < nt; ++t) {
-      if (state_[t] == State::Deleted) continue;
-      for (const std::uint32_t v : triangles_[t]) ++first[v + 1];
-    }
-    for (std::size_t v = 0; v < nv; ++v) first[v + 1] += first[v];
-    std::vector<std::uint32_t> fan(first[nv]);
-    {
-      std::vector<std::uint32_t> fill(first.begin(), first.end() - 1);
-      for (std::size_t t = 0; t < nt; ++t) {
-        if (state_[t] == State::Deleted) continue;
-        for (const std::uint32_t v : triangles_[t]) fan[fill[v]++] = static_cast<std::uint32_t>(t);
-      }
-    }
-    const auto movable = [&](std::uint32_t v) { return seam_ids_[v].is_null(); };
+    const auto movable = [&](std::uint32_t v) { return v < field_vertices_; };
     const auto rounded = [&](std::uint32_t v) { return core::to_fp64(core::to_fp32(positions_[v])); };
     constexpr double kSlack = 1e-9;
     // How far past its limit a vertex or a triangle's centroid is (<= 0: fine).
@@ -1556,78 +1546,106 @@ class Builder {
       return (boundary_.signed_distance(c) + limit) * 3.0 / free;
     };
 
-    std::vector<std::uint32_t> vertices;
-    for (std::uint32_t v = 0; v < nv; ++v) {
-      if (first[v + 1] > first[v] && movable(v)) vertices.push_back(v);
-    }
-    std::vector<std::uint32_t> tris;
-    for (std::uint32_t t = 0; t < nt; ++t) {
-      if (state_[t] != State::Deleted) tris.push_back(t);
-    }
-    std::vector<double> push(nv, 0.0);
-    std::vector<std::uint8_t> moved(nv, 0);
-    constexpr int kRounds = 16;
-    for (int round = 0; round < kRounds && !(vertices.empty() && tris.empty()); ++round) {
-      if (stopped(cancel_)) return 0;  // the caller drops the mesh
-      std::vector<double> ve(vertices.size());
-      std::vector<double> te(tris.size());
-      // A whole round measures every vertex and triangle: chunks check the
-      // token, so a cancellation lands within one chunk (H5).
-      const auto measure_v = [&](std::size_t b, std::size_t e) {
-        if (stopped(cancel_)) return;
-        for (std::size_t i = b; i < e; ++i) ve[i] = vertex_excess(vertices[i]);
-      };
-      const auto measure_t = [&](std::size_t b, std::size_t e) {
-        if (stopped(cancel_)) return;
-        for (std::size_t i = b; i < e; ++i) te[i] = triangle_excess(tris[i]);
-      };
-      if (pool != nullptr) {
-        eval::parallel_for(*pool, vertices.size(), 2048, measure_v);
-        eval::parallel_for(*pool, tris.size(), 2048, measure_t);
-      } else {
-        for (std::size_t b = 0; b < vertices.size(); b += 2048) measure_v(b, std::min(b + 2048, vertices.size()));
-        for (std::size_t b = 0; b < tris.size(); b += 2048) measure_t(b, std::min(b + 2048, tris.size()));
-      }
-      if (stopped(cancel_)) return 0;
-      std::vector<std::uint32_t> pushed;
-      const auto want = [&](std::uint32_t v, double e) {
-        if (!movable(v)) return;
-        if (push[v] == 0.0) pushed.push_back(v);
-        push[v] = std::max(push[v], e);
-      };
-      for (std::size_t i = 0; i < vertices.size(); ++i) {
-        if (ve[i] > kSlack) want(vertices[i], ve[i]);
-      }
-      for (std::size_t i = 0; i < tris.size(); ++i) {
-        if (te[i] > kSlack) {
-          for (const std::uint32_t v : triangles_[tris[i]]) want(v, te[i]);
+    // Vertices of live triangles.
+    std::vector<std::uint8_t> used(nv, 0);
+    in_chunks(pool, nt, [&](std::size_t b, std::size_t e) {
+      for (std::size_t t = b; t < e; ++t) {
+        if (state_[t] == State::Deleted) continue;
+        for (const std::uint32_t v : triangles_[t]) {
+          std::atomic_ref<std::uint8_t>(used[v]).store(1, std::memory_order_relaxed);
         }
       }
-      if (pushed.empty()) break;
+    });
+
+    // What a pass wants pushed: (vertex, by how much), any order; the most wins.
+    using Wants = std::vector<std::pair<std::uint32_t, double>>;
+    constexpr std::size_t kPiece = 2048;
+    // Measures items [0, n) piece by piece, each piece's wants into its own slot.
+    const auto measure = [&](std::size_t n, const auto& item) {
+      const std::size_t pieces = (n + kPiece - 1) / kPiece;
+      std::vector<Wants> wants(pieces);
+      const auto body = [&](std::size_t b, std::size_t e) {
+        if (stopped(cancel_)) return;
+        for (std::size_t i = b; i < e; ++i) item(i, wants[b / kPiece]);
+      };
+      if (pool != nullptr) {
+        eval::parallel_for(*pool, n, kPiece, body);
+      } else {
+        for (std::size_t b = 0; b < n; b += kPiece) body(b, std::min(b + kPiece, n));
+      }
+      return wants;
+    };
+    const auto vertex_item = [&](std::uint32_t v, Wants& w) {
+      if (used[v] == 0 || !movable(v)) return;
+      const double e = vertex_excess(v);
+      if (e > kSlack) w.push_back({v, e});
+    };
+    const auto triangle_item = [&](std::uint32_t t, Wants& w) {
+      if (state_[t] == State::Deleted) return;
+      const double e = triangle_excess(t);
+      if (e > kSlack) {
+        for (const std::uint32_t v : triangles_[t]) {
+          if (movable(v)) w.push_back({v, e});
+        }
+      }
+    };
+
+    std::vector<std::uint32_t> vertices;  // after the first round: what to measure
+    std::vector<std::uint32_t> tris;
+    std::unordered_map<std::uint32_t, double> push;
+    std::unordered_set<std::uint32_t> moved;
+    constexpr int kRounds = 16;
+    for (int round = 0; round < kRounds; ++round) {
+      if (stopped(cancel_)) return 0;  // the caller drops the mesh
+      std::vector<Wants> vw, tw;
+      if (round == 0) {
+        vw = measure(nv, [&](std::size_t i, Wants& w) { vertex_item(static_cast<std::uint32_t>(i), w); });
+        tw = measure(nt, [&](std::size_t i, Wants& w) { triangle_item(static_cast<std::uint32_t>(i), w); });
+      } else {
+        if (vertices.empty() && tris.empty()) break;
+        vw = measure(vertices.size(), [&](std::size_t i, Wants& w) { vertex_item(vertices[i], w); });
+        tw = measure(tris.size(), [&](std::size_t i, Wants& w) { triangle_item(tris[i], w); });
+      }
+      if (stopped(cancel_)) return 0;
+      push.clear();
+      for (const auto* all : {&vw, &tw}) {
+        for (const Wants& w : *all) {
+          for (const auto& [v, e] : w) {
+            double& p = push[v];
+            p = std::max(p, e);
+          }
+        }
+      }
+      if (push.empty()) break;
+      std::vector<std::uint32_t> pushed;
+      pushed.reserve(push.size());
+      for (const auto& [v, e] : push) pushed.push_back(v);
       std::sort(pushed.begin(), pushed.end());
       for (const std::uint32_t v : pushed) {
         positions_[v] = positions_[v] - gradient(positions_[v]) * (push[v] + kSlack);
-        push[v] = 0.0;
-        moved[v] = 1;
+        moved.insert(v);
       }
-      // Next round: what the moved vertices touch.
+      // Next round: what the moved vertices touch (found by one pass over
+      // the triangles, not kept for every vertex).
       vertices = pushed;
       tris.clear();
-      for (const std::uint32_t v : pushed) {
-        for (std::uint32_t f = first[v]; f < first[v + 1]; ++f) tris.push_back(fan[f]);
+      for (std::uint32_t t = 0; t < nt; ++t) {
+        if (state_[t] == State::Deleted) continue;
+        for (const std::uint32_t v : triangles_[t]) {
+          if (std::binary_search(pushed.begin(), pushed.end(), v)) {
+            tris.push_back(t);
+            break;
+          }
+        }
       }
-      std::sort(tris.begin(), tris.end());
-      tris.erase(std::unique(tris.begin(), tris.end()), tris.end());
     }
-    std::size_t count = 0;
-    for (const auto m : moved) count += m;
-    return count;
+    return moved.size();
   }
 
   // The finished mesh: FP32, unused vertices dropped.
   // In chunks on `pool` (L1b), each written at its offset: the same mesh
   // as adding vertices and triangles one by one in order.
-  mesh::Mesh finish(const Id& volume, eval::ThreadPool* pool) const {
+  mesh::Mesh finish(const Id& volume, eval::ThreadPool* pool) {
     mesh::Mesh m;
     const std::size_t nv = positions_.size();
     const std::size_t nt = triangles_.size();
@@ -1651,9 +1669,12 @@ class Builder {
         if (!keep_v(v)) continue;
         index[v] = static_cast<std::uint32_t>(at);
         m.positions[at] = core::to_fp32(positions_[v]);
-        m.seam_vertices[at++] = seam_ids_[v];
+        m.seam_vertices[at++] = v < field_vertices_ ? Id::null() : seam_ids_[v - field_vertices_];
       }
     });
+    std::vector<dvec3>().swap(positions_);
+    std::vector<Id>().swap(seam_ids_);
+    std::vector<std::uint8_t>().swap(used);
     const auto keep_t = [&](std::size_t t) { return state_[t] != State::Deleted; };
     const std::vector<std::size_t> t_at = offsets(pool, nt, keep_t);
     m.indices.resize(3 * t_at.back());
@@ -1693,7 +1714,8 @@ class Builder {
   double cell_;
   const eval::CancellationToken* cancel_ = nullptr;
   std::vector<dvec3> positions_;
-  std::vector<Id> seam_ids_;
+  std::size_t field_vertices_ = 0;  // vertices below this are the field's: no seam id
+  std::vector<Id> seam_ids_;        // of the vertices stitching appended
   std::vector<Triangle> triangles_;
   std::vector<State> state_;
 };
@@ -1776,6 +1798,24 @@ bool closed_manifold(const mesh::Mesh& m, eval::ThreadPool* pool) {
 
 namespace {
 
+// The clipped samples are freed before the merge, which needs only the grid
+// (the unmerged net and its merge set the peak; L1c phase 1).
+template <typename S>
+FieldMesh net_without_samples(const S& samples, const TriangleDistance& boundary,
+                              eval::ThreadPool* pool, const eval::CancellationToken* cancel) {
+  S clipped = clip_to_boundary(samples, boundary, kContentsInset, pool, cancel);
+  GridSpec grid;
+  if constexpr (std::is_same_v<S, TiledSamples>) {
+    if (clipped.empty()) return {};
+    grid = clipped.grid();
+  } else {
+    grid = clipped.grid;
+  }
+  UnmergedNet net = unmerged_net(clipped, pool, cancel);
+  clipped = {};
+  return merge_net(std::move(net), grid, pool, cancel);
+}
+
 // Steps 3 and 4 and the final check, after the nets.
 ContentsMesh finish_contents(FieldMesh fm, double cell, const TriangleDistance& boundary,
                              std::span<const mesh::Seam> seams, const core::SubjectRef& volume,
@@ -1796,7 +1836,8 @@ ContentsMesh finish_contents(FieldMesh fm, double cell, const TriangleDistance& 
     return out;
   }
 
-  Builder builder(std::move(fm), boundary, cell, cancel);
+  std::optional<Builder> builder_slot(std::in_place, std::move(fm), boundary, cell, cancel);
+  Builder& builder = *builder_slot;
   for (const mesh::Seam& seam : seams) {
     if (stopped(cancel)) return give_up();
     if (const auto why = builder.stitch(seam)) {
@@ -1815,6 +1856,7 @@ ContentsMesh finish_contents(FieldMesh fm, double cell, const TriangleDistance& 
   out.moved_vertices = builder.contain(kContentsInset, pool);
   if (stopped(cancel)) return give_up();
   out.mesh = builder.finish(volume.id, pool);
+  builder_slot.reset();
   if (stopped(cancel)) return give_up();
 
   const bool clean = closed_manifold(out.mesh, pool);
@@ -1837,18 +1879,16 @@ ContentsMesh finish_contents(FieldMesh fm, double cell, const TriangleDistance& 
 ContentsMesh mesh_contents(const SampledField& samples, const TriangleDistance& boundary,
                            std::span<const mesh::Seam> seams, const core::SubjectRef& volume,
                            eval::ThreadPool* pool, const eval::CancellationToken* cancel) {
-  FieldMesh fm = surface_nets(clip_to_boundary(samples, boundary, kContentsInset, pool, cancel), pool,
-                              cancel);
-  return finish_contents(std::move(fm), samples.grid.cell, boundary, seams, volume, pool, cancel);
+  return finish_contents(net_without_samples(samples, boundary, pool, cancel), samples.grid.cell,
+                         boundary, seams, volume, pool, cancel);
 }
 
 ContentsMesh mesh_contents(const TiledSamples& samples, const TriangleDistance& boundary,
                            std::span<const mesh::Seam> seams, const core::SubjectRef& volume,
                            eval::ThreadPool* pool, const eval::CancellationToken* cancel) {
-  FieldMesh fm = surface_nets(clip_to_boundary(samples, boundary, kContentsInset, pool, cancel), pool,
-                              cancel);
-  return finish_contents(std::move(fm), samples.empty() ? 1.0 : samples.grid().cell, boundary, seams, volume,
-                         pool, cancel);
+  if (samples.empty()) return finish_contents({}, 1.0, boundary, seams, volume, pool, cancel);
+  return finish_contents(net_without_samples(samples, boundary, pool, cancel), samples.grid().cell,
+                         boundary, seams, volume, pool, cancel);
 }
 
 }  // namespace vs::proc

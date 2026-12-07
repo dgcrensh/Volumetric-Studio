@@ -1,14 +1,18 @@
 # L1c — Leaner meshing: memory (plan and handoff)
 
-Dec 7, 2026 · follows H5 (decision 0027) and the merge in slabs (decision 0028) · decision record to write: `docs/decisions/0045-meshing-memory.md`
+Dec 7, 2026 · follows H5 (decision 0027), the merge in slabs (decision 0028) and sparse tiled sampling (decision 0046, T1) · decision record: `docs/decisions/0045-meshing-memory.md`
 
-**Status: planned.** Nothing here is built. Phase 1 exists as an
-unreviewed prototype, `docs/plans/L1c-phase1-prototype.patch`.
+**Status: phase 1 built** (on top of T1's tiles; see decision 0045).
+Phases 2 to 5 planned. Phase 4's budget is one design with decision 0046's
+phase 2.
 
 This is a handoff: it is written for someone starting cold. Read
 `CLAUDE.md` (the vs_proc, vs_mesh, vs_eval and vs_gpu essentials),
 decisions 0019, 0027 and 0028, and `libs/vs_proc/include/vs/proc/mesher.hpp`
-before the code. Line numbers below are at commit `a70098b`.
+before the code. Line numbers below are at commit `a70098b`, before T1
+(decision 0046) merged; T1 templated the net over dense and tiled
+samples and replaced `cell_of` with a sparse `CubeIndex`, so they have
+moved.
 
 ## Goal
 
@@ -101,15 +105,13 @@ The four-volume run used a temporary environment variable in
 properly: add `--volumes N` to `bench-gyroid` (boxes `size + 10` mm apart
 along x, each with its own ids).
 
-## Phase 1: after the merge, and small copies (Linux)
+## Phase 1: after the merge, and small copies (Linux) — built
 
-Prototyped: `git apply docs/plans/L1c-phase1-prototype.patch` (against
-`a70098b`; delete the patch file in this phase's PR). With it the
-benchmark's digests are unchanged and the vs_proc, vs_validate and
-vs_eval suites pass (205 tests, default thread count only). It is a
-prototype: review it as new code, and add what "Still to do" lists.
+Built from the prototype patch, carried over T1's tiles (both
+`mesh_contents()` overloads free their clipped samples before the merge).
+Results and what changed from this plan are in decision 0045.
 
-What the patch does:
+What it does:
 
 - **`mesh_contents()` frees the clipped samples before the merge**, which
   only needs the grid (`mesher.cpp:1658`).
@@ -134,21 +136,23 @@ What the patch does:
   triangle (440 MB here). On the convex path it is also twice as fast
   (0.67 s to 0.32 s).
 
-Still to do in this phase:
+What the prototype left to do, and what became of it:
 
-1. **The octree path of `check_containment()` is unmeasured.** The
+1. **Done: timed, no slower.** The octree path of `check_containment()` is unmeasured.** The
    benchmark's boundary is a box, which takes the convex path. For any
    other boundary `Certifier::run()` now recomputes a sample each time it
    reads one, at every level. Time it on a non-convex boundary (the
    curved fixture, or a box with a keep-out cut) at a few million
    triangles, before and after. If it is slower, keep FP32 positions as
    the source but compute a group's samples once per node.
-2. **Two returns copy what they mean to move.** `return stopped(cancel)
+2. **Done.** Two returns copy what they mean to move.** `return stopped(cancel)
    ? UnmergedNet{} : net;` (`mesher.cpp:342`) and the same shape at
    `mesher.cpp:889`: a conditional expression with an lvalue copies it.
    The first copies the whole net (1.16 GB here) whenever a backend made
    it. Use `if (stopped(cancel)) return {}; return net;`.
-3. **Keep the samples' hash, not the samples.** `FieldContents::samples`
+3. **Not done; moved to "Later".** T1 made `FieldContents::samples` a
+   `TiledSamples` (only stored tiles), which already cuts most of it.
+   Keep the samples' hash, not the samples. `FieldContents::samples`
    (`generator.hpp:58`) stays in the cache for every procedural volume
    (4 bytes a sample, up to 64 MB each), and `FieldContents::hash()`
    rehashes it each time the engine calls `output_hash()` (up to three
@@ -158,8 +162,9 @@ Still to do in this phase:
    `FieldContents::hash()` returns the same value), and let those tests
    sample the field themselves. This is the smallest item; skip it if
    the tests' intent suffers.
-4. **`bench-gyroid --volumes N`** (above).
-5. **Tests.** A boundary with a concave edge where `contain()` moves
+4. **Moved to phase 4**, the only phase that needs it:
+   `bench-gyroid --volumes N` (above).
+5. **Done** (`test_mesher_lean.cpp`, `test_containment_lean.cpp`). A boundary with a concave edge where `contain()` moves
    vertices, compared with the mesh `main` makes (generate the expected
    mesh's hash on `main` first); the same on 1, 3 and 12 threads; a
    stitched seam, flat and curved, so `finish()` writes seam ids from the
@@ -214,8 +219,11 @@ it.
   crossed cube and 2.01 triangles.
 - **Empty layers** are skipped as now, so memory still follows the
   crossings on H3's long thin grid.
-- **`cell_of`** (4 bytes per cube of the padded grid, 33 MB here) may
-  stay whole.
+- **Tiles.** Since T1 the net is made over dense (`Padded`) or tiled
+  (`PaddedTiles`) samples and cubes are found through a sparse
+  `CubeIndex`, not a whole `cell_of`. The streaming source must work over
+  both, layer by layer, skipping one-sided tiles as `unmerged_net_on()`
+  does.
 - **Backends.** `surface_nets()` offers the grid to the installed
   `MeshingBackend` as now; if it makes the whole net, `merge_net()`
   merges it as today, and otherwise the streaming source runs. So
@@ -224,7 +232,8 @@ it.
   so the new path is the one used there. A per-slab backend is phase 5.
 - **Cancellation** as now: between batches, per layer, per wave.
 - **`mesh_contents()`** must keep the clipped samples alive through the
-  merge again (undoing that part of phase 1): 32 MB here.
+  merge again (undoing that part of phase 1, `net_without_samples()`):
+  32 MB here dense, less when tiled.
 
 Estimate, not measured: a window of about 20 of the 201 layers (116 MB),
 fans (50 MB), the growing output (228 MB), both sample grids, `cell_of`
@@ -311,7 +320,17 @@ in a row.
   always runs. Requests are all or nothing, taken once per job, so two
   waiting jobs can't block each other. A waiting job must wake for a
   cancellation.
-- **The estimate** is the generator's, since only it knows the stage:
+- **One job larger than the whole budget is refused** (decision 0046):
+  with a budget set, a job whose estimate alone passes it fails with
+  `proc.mesh.too_large`, naming a cell that fits, rather than being let in
+  when the gate is empty, because past the 2^24 count nothing else stops
+  it. Judge it on the first estimate (after classification) where that
+  already passes the budget, so it fails before the heavy stage. It is a
+  resource limit, not a result: not cached, not in any key. With no
+  budget (0) nothing is refused.
+- **The estimate** is decision 0046's two steps (stored samples × 8 bytes
+  after classification; plus crossed cubes × bytes per crossed cube after
+  the clip), and the generator's, since only it knows the stage:
   after the clip, the crossed cube count (a counting pass over the
   samples, a few tenths of a second, which phase 2 runs anyway) times the
   measured bytes per crossed cube of the heaviest stage. Take that figure
@@ -378,6 +397,8 @@ to 650 MB, phase 3's figures, and everything in phase 5.
 
 ## Later
 
+0. Keep `FieldContents`' samples' hash and grid, not the samples (phase 1
+   item 3).
 1. `closed_manifold()` without 8 bytes per half-edge.
 2. A `VSMESH02` cache file with the compact ids.
 3. The app's display meshes: `scene.cpp` copies a mesh's positions to

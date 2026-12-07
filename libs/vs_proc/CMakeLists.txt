@@ -59,6 +59,7 @@ vs_add_library_tests(vs_proc
     tests/test_graph.cpp
     tests/test_mesh_acceptance.cpp
     tests/test_mesher.cpp
+    tests/test_mesher_lean.cpp
     tests/test_parallel_mesher.cpp
     tests/test_module.cpp
     tests/test_nodes.cpp
